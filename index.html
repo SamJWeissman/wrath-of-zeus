@@ -254,116 +254,28 @@ function rng(seed){
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 }
-const CAP = 99999;
-const RANGE = 26;
-// enemies removed per second
-const dps = n => 1 + 0.12 * Math.pow(n, 0.8);
+const HPMAX = 100;
 const runSpeed = L => 12 + Math.min(L, 10)*0.5;
+// which world challenges a level gets: one new one each level from 2 to 5, then a random mix
+const TRIAL_TIME = {talos:4.6, birds:4.6, idols:4.2, boulder:4.0};
+const trialTime = (kind, level) => TRIAL_TIME[kind]*Math.max(0.76, 1 - 0.03*Math.max(0, level - 5));
 const GAP_TIME = 1.1;                                                 // how long the gap takes to cross
-function apply(n, it){
-  if (it.op === '+') n += it.v;
-  else if (it.op === '-' || it.op === 'enemy') n -= it.v;
-  else if (it.op === '×') n *= it.v;
-  else if (it.op === '÷') n = Math.floor(n / it.v);
-  else if (it.op === 'rock') n -= Math.max(4, Math.floor(n * 0.25));
-  return Math.max(0, Math.min(CAP, n));
-}
-const bossHealth = (level, power) => Math.round(dps(power) * Math.min(23 + level, 33) * 1.25);
-function makeLevel(level){
-  const r = rng(level * 7919 + 13);
-  const int = (a,b) => a + Math.floor(r() * (b - a + 1));
-  const items = [];            // {z, lane:0|1, op, v}
-  let z = 14, best = 5;        // best = count after perfect choices
-  const segments = Math.min(13 + level, 24);
-  let lastGood = 1;            // the better lane keeps switching sides
-  // swipe packs: two a level early on, three later, never beside the big horde
-  const minis = new Set((level < 4 ? [0.27, 0.74] : [0.22, 0.68, 0.86]).map(f => Math.round(segments*f)));
-
-  const frac = (lo, hi) => Math.max(2, Math.round(best * (lo + r()*(hi - lo))));
-  function goodGate(){
-    if (r() < 0.25 && best < 300) return {op:'×', v:2};
-    return {op:'+', v: int(3, 6 + level + Math.floor(best*0.25))};
-  }
-  function gatePair(){
-    const k = r();
-    if (k < 0.35 && best < 250){             // multiply or add? depends on your number
-      const m = r() < 0.75 ? 2 : 3;
-      return [{op:'×', v:m}, {op:'+', v: Math.max(3, frac((m-1)*0.65, (m-1)*1.35))}];
-    }
-    if (k < 0.7 && best >= 25){              // two bad gates: pick the lesser evil
-      const d = r() < 0.7 ? 2 : 3, loss = 1 - 1/d;
-      return [{op:'÷', v:d}, {op:'-', v: frac(loss*0.65, loss*1.35)}];
-    }
-    return [goodGate(), r() < 0.55 ? {op:'÷', v:int(2,3)} : {op:'-', v: frac(0.4, 0.75)}];
-  }
-  const hordeAt = Math.floor(segments/2);
-  const bridgeAt = Math.round(segments*0.36), wallAt = Math.round(segments*0.85), v = runSpeed(level);
-  const shrines = new Set([2, Math.floor(segments*0.4), Math.floor(segments*0.65), segments - 2]);   // four per level
-  for (let s = 0; s < segments; s++){
-    if (s === hordeAt){ items.push({z: z + 6, lane:0, op:'horde', v:best}); z += 40; }
-    if (s === bridgeAt){ items.push({z: z + v, lane:0, op:'bridge'}); z += v*(1 + GAP_TIME) + 10; }
-    if (s === wallAt){                                          // arrows from the ramparts, then the wall itself
-      const at = level < 4 ? [3.3, 2.45, 1.6] : [4.0, 3.2, 2.4, 1.6];
-      items.push({z: z + v*4.6, lane:0, op:'wall', volleys: at.map(t => ({at:t}))}); z += v*4.6 + 14;
-    }
-    const side = r() < 0.5 ? 0 : 1, other = 1 - side;
-    const roll = s < 2 ? 0 : r();
-    let lanes = [[], []], len = 0;
-    if (shrines.has(s)){                     // blessing against a gate
-      lanes[side].push({dz:0, op:'faith'});
-      lanes[other].push({dz:0, op:'+', v: Math.max(2, Math.floor(best*0.12))});
-    } else if (s < 2 || roll < 0.55){
-      const pair = s < 1 ? [goodGate(), {op:'-', v:3}] : gatePair();
-      lanes[side].push({dz:0, ...pair[0]});
-      lanes[other].push({dz:0, ...pair[1]});
-    } else if (roll < 0.73){                 // stream of +1s against one big gate
-      const k = int(6, 14);
-      for (let i = 0; i < k; i++) lanes[side].push({dz:i*1.6, op:'+', v:1});
-      lanes[other].push({dz:0, op:'+', v: Math.max(3, Math.round(k * (0.6 + r()*0.8)))});
-      len = (k-1)*1.6;
-    } else {                                 // monsters in both lanes
-      const big = frac(0.35, 0.65);
-      lanes[side].push({dz:0, op:'enemy', v: Math.max(1, Math.floor(big*(0.35 + r()*0.35)))});
-      lanes[other].push({dz:0, op:'enemy', v: big});
-    }
-    let results = lanes.map(l => l.reduce(apply, best));
-    if (s >= 2 && results[0] !== results[1] && (results[1] > results[0] ? 1 : 0) === lastGood && r() < 0.75){
-      lanes.reverse(); results.reverse();
-    }
-    if (results[0] !== results[1]) lastGood = results[1] > results[0] ? 1 : 0;
-    best = Math.max(results[0], results[1]);
-    for (let L = 0; L < 2; L++)
-      for (const it of lanes[L]) items.push({z: z + it.dz, lane:L, op:it.op, v:it.v});
-    if (minis.has(s)){                                            // a pack charging across the whole bridge
-      items.push({z: z + len + 22, lane:0, op:'mini', v:0, dir: r() < 0.5 ? -1 : 1});
-      z += len + 36;
-    } else {
-      if (s >= 2 && s < segments - 1 && r() < 0.65 + level*0.03)  // boulder, usually where you just were
-        items.push({z: z + len + 7.5, lane: r() < 0.7 ? lastGood : 1 - lastGood, op:'rock', v:0});
-      z += len + 15;
-    }
-  }
-  return {items, bossZ: z + 4, boss: bossHealth(level, best), best};
-}
+const bossHealth = level => Math.round(2600*(1 + 0.75*(level - 1)));
 
 /* ---------- state ---------- */
-const store = {
-  get(){ try { return Math.max(1, parseInt(localStorage.getItem('gr-level'),10) || 1); } catch(e){ return 1; } },
-  set(v){ try { localStorage.setItem('gr-level', v); } catch(e){} }
-};
-let level = store.get(), lv, dist, count, px, tx, state, pops, clock = 0, battleAcc = 0, foe;
-let shots, dmg, fireAcc;
+let level = 1, lv, dist, count, px, tx, state, pops, clock = 0, foe;
+let R, mobs = [], orbs = [], darts = [], fx = [], overlay = null, tide = null, hint = null;
+let shots;
 let B = null, hurtT = 0, endedAt = 0;
 let parts = [], bodies = [], shake = 0, celebrated = false;
 function reset(next){
-  shots = []; dmg = 0; fireAcc = 0;
-  lv = makeLevel(level);
+  shots = []; level = 1; lv = newWorld();
   parts = []; bodies = []; shake = 0; celebrated = false; B = null; hurtT = 0;
   if (typeof Sound !== 'undefined') Sound.rain(false);
-  dist = 0; count = 5; px = 0; tx = 0; pops = []; foe = lv.boss; battleAcc = 0;
+  dist = 0; count = HPMAX; px = 0; tx = 0; pops = []; foe = lv.boss;
   state = next || 'ready';
   if (started){ zeusZ = 0; S = null; harpies = []; saved = []; zapFx = []; banner = null;
-    smiteT = 0; flashT = 0; smiteHits = []; cine = null; stamp = null; freeze = 0; pending = null; flight = null; fate = null; bursts = []; faith = loadFaith(); planHarpies(); }
+    smiteT = 0; flashT = 0; smiteHits = []; cine = null; stamp = null; freeze = 0; pending = null; flight = null; fate = null; bursts = []; trialFx = null; faith = 0; }
 }
 let started = false;
 reset();
@@ -389,29 +301,7 @@ function fling(kind, x, z, n){                // monsters sent tumbling
   }
   if (bodies.length > 24) bodies.splice(0, bodies.length - 24);
 }
-const foeKind = it => FOES[Math.floor(it.z*7) % 3];
 const ELECTRIC = ['#fff','#9fe4ff','#4fc3ff'];
-function hitEffects(it){
-  const x = it.lane ? 0.5 : -0.5, p = proj(x, 0.4), y = p.y - halfW()*0.2;
-  if (it.op === 'rock'){
-    emit(p.x, y, 40, {spread:320, up:480, life:1, size:11, colors:['#8b8178','#6b625a','#b3a89c'], floor:p.y});
-    shake = 12;
-  } else if (it.op === 'enemy'){
-    fling(foeKind(it), x, 0.5, 5); shake = 9;
-    emit(p.x, y, 25, {spread:260, up:330, life:.8, size:7, colors:['#c9bba2','#8f1a22','#fff'], floor:p.y});
-  } else {
-    const col = it.op === 'faith' ? ['#ffd23f','#fff6a8','#e8a914']
-              : it.op === '+' || it.op === '×' ? ['#2f7be8','#9fd0ff','#f4ead2'] : ['#c32c3c','#ff8a8a','#f4ead2'];
-    const small = it.op === '+' && it.v === 1;
-    emit(p.x, y, small ? 6 : 38, {area: small ? 10 : 45, spread:300, up:430, life:.9, size: small ? 6 : 10, colors:col, floor:p.y + 30});
-    if (!small) shake = Math.max(shake, 3);
-  }
-}
-function killEffects(it, x, z){
-  const p = proj(x, z);
-  fling(foeKind(it), x, z, 4);
-  emit(p.x, p.y - 20, 30, {spread:220, up:300, life:.8, size:4, colors:ELECTRIC, shape:'spark', floor:p.y});
-}
 function updateEffects(dt){
   for (const q of parts){
     q.t += dt; q.vy += q.g*dt; q.x += q.vx*dt; q.y += q.vy*dt; q.a += q.va*dt;
@@ -421,12 +311,12 @@ function updateEffects(dt){
   for (const b of bodies){ b.t += dt; b.vy += 1100*dt; b.x += b.vx*dt; b.y += b.vy*dt; b.a += b.va*dt; }
   bodies = bodies.filter(b => b.t < 1.2);
   shake = Math.max(0, shake - dt*35);
-  if (count > 0 && Math.random() < dt*(6 + 14*tierOf(count))){      // sparks shed by Zeus
+  if (count > 0 && Math.random() < dt*(6 + 14*zTier())){      // sparks shed by Zeus
     const p = proj(px, zeusZ), u = zeusSize();
     emit(p.x, p.y - u*rand(.2,1.2), 1, {area:u*.3, spread:90, up:150, life:.6, size:3, g:350, colors:ELECTRIC, shape:'spark', floor:p.y});
   }
   if (state === 'won' && !celebrated){
-    celebrated = true; shake = 14; saveFaith();
+    celebrated = true; shake = 14;
     const p = proj(B.x, B.z), u = halfW()*0.9*p.s;
     bodies.push({kind:bossName(), x:p.x, y:p.y, u, vx:rand(-60,60), vy:-560, a:0, va:5, t:0});
     emit(p.x, p.y - u*.6, 90, {spread:420, up:560, life:1.4, size:8, colors:['#ffd23f','#fff','#4fc3ff'], floor:p.y + 90});
@@ -461,8 +351,8 @@ function startStorm(it){
     if (b % 8 === 7) events.push({t: t + BEAT/2, s:'taiko'}, {t: t + BEAT*0.75, s:'taiko'});
   }
   events.sort((a,b) => a.t - b.t);
-  S = {t:0, t0:null, notes, events, ev:0, end:(COUNTIN + total)*BEAT + 0.8, hp:100, startCount:count,
-       expected: Math.max(5, it.v), near:0.25, shown:0.25, tiers:0, alarm:0, finale:false, combo:0, best:0, hits:0, judged:0, msg:'', msgT:0, bolts:[], down:{}, over:0};
+  S = {t:0, t0:null, notes, events, ev:0, end:(COUNTIN + total)*BEAT + 0.8, hp:100,
+       near:0.25, shown:0.25, tiers:0, alarm:0, finale:false, combo:0, best:0, hits:0, judged:0, msg:'', msgT:0, bolts:[], down:{}, over:0};
   state = 'storm'; dragId = null; dragX = null; tx = 0; shots = []; S.press = 0;
   for (const o of lv.items) if (o.z - dist < 20) o.done = o.used = true;
   if (it.smitten){ S.hp = 65; S.near = S.shown = 0.05; }
@@ -472,13 +362,13 @@ const comboTier = c => c >= 24 ? 3 : c >= 14 ? 2 : c >= 6 ? 1 : 0;
 const STORM_NAMES = ['Sparks','Thunderstorm','TORNADO','SKY-SPLITTER'];
 function stormSay(text, color){ S.msg = text; S.msgColor = color; S.msgT = 0.5; }
 function damageHorde(amount){
-  const strength = clamp(count / S.expected, 0.8, 1.2);     // your power sets how hard you hit
+  const strength = 1 + 0.04*lvl('titan');
   S.hp = Math.max(0, S.hp - amount * strength * 100 / (S.notes.length*1.15));
 }
 function loseStorm(frac){
-  count = Math.max(0, count - Math.max(1, Math.ceil(S.startCount*frac)));
+  count = Math.max(0, count - Math.max(1, Math.ceil(70*frac)));
   S.combo = 0; hurtT = 0.2; S.press = Math.min(1, S.press + 0.18); shake = Math.max(shake, 7);
-  if (count <= 0){ state = 'lost'; endedAt = clock; Sound.rain(false); Sound.defeat(); }
+  if (count <= 0 && lethal()){ R.deathBy = 'The horde wore you down'; endRun(); }
 }
 // the horde's advance is the real danger: if it reaches Zeus, it is over
 function advance(amount){
@@ -490,8 +380,9 @@ function advance(amount){
   if (S.near >= 1) overrun();
 }
 function overrun(){
-  state = 'lost'; S.overrun = true; S.shown = 1; S.bolts = []; endedAt = clock;
-  hurtT = 0.7; shake = 34; Sound.rain(false); Sound.roar(); Sound.hurt(); Sound.defeat();
+  if (!lethal()){ S.near = 0.4; S.alarm = 0; return; }
+  count = 0; R.deathBy = 'The horde dragged you down'; endRun(); S.overrun = true; S.shown = 1; S.bolts = [];
+  hurtT = 0.7; shake = 34; Sound.roar(); Sound.hurt();
   const p = proj(px, zeusZ);
   emit(p.x, p.y - zeusSize()*0.6, 120, {area:30, spread:480, up:620, life:1.4, size:9, colors:['#d8343a','#ffd23f','#fff','#9fe4ff'], floor:p.y});
 }
@@ -510,9 +401,8 @@ function success(n, quality){
   if (tier > S.tiers) streakReward(S.tiers = tier);
 }
 function streakReward(tier){                    // each new storm level pays out on the spot
-  const n = Math.max(1, Math.ceil(S.startCount*0.025*tier));
-  count = Math.min(CAP, count + n);
-  pops.push({text:'+' + n + ' POWER', good:true, t:0});
+  gainEssence(2*tier);
+  pops.push({text:'+ESSENCE', good:true, t:0});
   advance(-0.15); flashT = 0.18; shake = 18; Sound.upgrade(); Sound.strike(1);
   stormSay(STORM_NAMES[tier] + '!', '#8dff8a'); S.msgT = 0.9;
   for (let l = 0; l < 3; l++){ strikeAt(l, 1); strikeAt(l, 1); }
@@ -608,16 +498,16 @@ function endStorm(){
   const acc = stormAccuracy(), destroyed = S.finale || S.hp <= 0, stars = stormStars(acc, destroyed);
   if (!destroyed && S.hp > 0) loseStorm(S.hp/100*0.35);     // survivors reach you
   Sound.rain(false);
-  tx = clamp(tx, -0.5, 0.5); zeusZ = 0;
+  tx = clamp(tx, -0.8, 0.8); zeusZ = 0;
   if (state === 'lost') return;
-  const bonus = Math.round(S.startCount * [0, 0, 0.2, 0.45][stars]);
-  count = Math.min(CAP, count + bonus);
+  const bonus = [0, 0, 8, 18][stars];
+  gainEssence(bonus); R.kills += 10 + stars*10;
   let sub;
-  if (stars === 3){ faith = FAITH_MAX; sub = `+${bonus} power  •  SMITE CHARGED`; }
-  else if (stars === 2){ addFaith(4); sub = `+${bonus} power  •  +4 faith`; }
+  if (stars === 3){ faith = FAITH_MAX; sub = 'SMITE CHARGED  •  essence!'; }
+  else if (stars === 2){ addFaith(4); sub = 'essence  •  +4 faith'; }
   else sub = `No reward  •  ${Math.round(acc*100)}% on beat`;
   state = 'run';
-  if (bonus) pops.push({text:'+' + bonus, good:true, t:0});
+  if (bonus) pops.push({text:'+ESSENCE', good:true, t:0});
   banner = {text: '★★★'.slice(0, stars) + ' ' + ['', 'BARELY ESCAPED', 'HORDE BROKEN', 'GODLIKE!'][stars], sub, t:3.2};
   Sound.victory(); S = null; shots = [];
 }
@@ -742,17 +632,11 @@ function stormHud(){
 
 /* ---------- harpy rescues and faith ---------- */
 const FAITH_MAX = 10, SMITE_TIME = 2;
-let faith = 0, harpies = [], harpyPlan = [], saved = [], zapFx = [], banner = null;
+let faith = 0, harpies = [], saved = [], zapFx = [], banner = null;
 let smiteT = 0, flashT = 0, smiteAt = null, smiteHits = [];
 let cine = null, stamp = null, freeze = 0, pending = null;
-let flight = null, fate = null, bursts = [];     // soaring over a gap; how Zeus met his end; lightning blasts underfoot                    // big hit-or-miss verdict, and a split-second time stop
-const loadFaith = () => { try { return clamp(parseInt(localStorage.getItem('gr-faith10'), 10) || 0, 0, FAITH_MAX); } catch(e){ return 0; } };
-function saveFaith(){ try { localStorage.setItem('gr-faith10', faith); } catch(e){} }   // only between levels, so retries can't farm it
+let flight = null, fate = null, bursts = [], trialFx = null;     // soaring over a gap; how Zeus met his end; lightning blasts underfoot                    // big hit-or-miss verdict, and a split-second time stop
 function addFaith(n){ faith = Math.min(FAITH_MAX, faith + n); }
-function planHarpies(){                       // exactly four per level, all before the boss
-  const end = lv.bossZ - 14 - runSpeed(level)*4.2;
-  harpyPlan = [0,1,2,3].map(i => 18 + (end - 18)*i/3);
-}
 function spawnHarpy(){
   const dir = Math.random() < 0.5 ? 1 : -1;
   harpies.push({dir, x: dir > 0 ? -40 : W + 40, y: H*rand(0.16,0.27), v: (W + 80)/rand(3.4,3.9), t:0});
@@ -782,7 +666,6 @@ function updateRescue(dt){
   if (state !== 'run') return;
   for (const h of harpies){ h.t += dt; h.x += h.dir*h.v*dt; h.y += Math.sin(h.t*4)*18*dt; }
   harpies = harpies.filter(h => h.x > -60 && h.x < W + 60);
-  if (harpyPlan.length && dist >= harpyPlan[0] && !piece('wall') && !piece('bridge')){ harpyPlan.shift(); spawnHarpy(); }
 }
 function person(x, y, u){
   circle(x, y - u*.55, u*.18, '#d9a06b');
@@ -790,10 +673,10 @@ function person(x, y, u){
   line([x-u*.18,y-u*.3, x-u*.42,y-u*.62], '#d9a06b', u*.1);
   line([x+u*.18,y-u*.3, x+u*.42,y-u*.62], '#d9a06b', u*.1);
 }
-function harpyShape(x, y, u){                // x,y is the harpy's feet
+function harpyShape(x, y, u, wing, body){    // x,y is the harpy's feet
   const flap = Math.sin(clock*14)*u*.35;
-  for (const d of [-1,1]) poly([x + d*u*.12,y-u*.6, x + d*u*.95,y-u*.9-flap, x + d*u*.78,y-u*.5-flap*.5, x + d*u*.55,y-u*.45, x + d*u*.15,y-u*.28], '#8a6ab0');
-  poly([x-u*.17,y-u*.65, x+u*.17,y-u*.65, x+u*.12,y-u*.12, x-u*.12,y-u*.12], '#5d4780');
+  for (const d of [-1,1]) poly([x + d*u*.12,y-u*.6, x + d*u*.95,y-u*.9-flap, x + d*u*.78,y-u*.5-flap*.5, x + d*u*.55,y-u*.45, x + d*u*.15,y-u*.28], wing || '#8a6ab0');
+  poly([x-u*.17,y-u*.65, x+u*.17,y-u*.65, x+u*.12,y-u*.12, x-u*.12,y-u*.12], body || '#5d4780');
   circle(x, y-u*.8, u*.17, '#d9a06b'); circle(x, y-u*.92, u*.13, '#2c1f45');
   circle(x-u*.06,y-u*.8,u*.035,'#ff3b1f'); circle(x+u*.06,y-u*.8,u*.035,'#ff3b1f');
   line([x-u*.07,y-u*.14, x-u*.1,y+u*.08], '#e8b52e', u*.06);
@@ -827,20 +710,25 @@ const smiteButtonAt = () => ({x: W - 44, y: H*0.48});
 const canSmite = () => !cine && faith >= FAITH_MAX && (state === 'run' || state === 'storm' || (state === 'battle' && B.mode !== 'staggered'));
 function bossDown(){ state = 'won'; endedAt = clock; B.haz = []; Sound.boom(); Sound.victory(); }
 function obliterate(it){                       // a harmful thing on the road, blown apart
-  const x = it.op === 'mini' ? 0 : it.op === 'rock' || it.op === 'enemy' || it.lane ? (it.lane ? 0.5 : -0.5) : -0.5;
+  const x = it.op === 'mini' ? 0 : it.x || 0;
   const p = proj(x, it.z - dist), y = p.y - halfW()*0.2*p.s;
   it.done = it.used = true;
   smiteHits.push({x:p.x, y, t:0, seed: Math.floor(Math.random()*1e9)});
   emit(p.x, y, 34, {area:20, spread:420, up:560, life:1.2, size: 4 + 12*p.s, colors:['#fff','#9fe4ff','#c32c3c','#8b8178'], floor:p.y + 40});
-  if (it.op === 'enemy') fling(foeKind(it), x, it.z - dist, 6);
 }
 function smiteSweep(){
+  for (const m of mobs) if (!m.dead && m.z < 34 && m.z > -1){
+    const p = proj(m.x, m.z); smiteHits.push({x:p.x, y:p.y - 10, t:0.12, seed: Math.floor(Math.random()*999)});
+    m.charm = 0; hitMob(m, 999, 'smite');
+  }
+  darts = [];
   for (const it of lv.items){
     const z = it.z - dist;
+    if (it.op === 'trial'){ if (state === 'run' && !it.done && it.s) winTrial(it); continue; }
     if (it.done || z < -0.5 || z > 42) continue;
     if (it.op === 'horde') it.smitten = true;
     else if (it.op === 'wall'){ if (state === 'run') blowWall(it); }
-    else if (it.op === 'enemy' || it.op === 'rock' || it.op === 'mini' || it.op === '-' || it.op === '÷') obliterate(it);
+    else if (it.op === 'rock' || it.op === 'mini') obliterate(it);
   }
 }
 function smite(){
@@ -885,14 +773,14 @@ function drawSmite(){
   for (const h of smiteHits) lightning(h.x + 20, -20, h.x, h.y, 6, h.seed);
 }
 function drawFaithMeter(){
-  const full = faith >= FAITH_MAX;
-  g.fillStyle = 'rgba(0,0,0,.5)'; g.fillRect(10, 18, 86, 13);
+  const full = faith >= FAITH_MAX, x = W - 96, y = H - 24;
+  g.fillStyle = 'rgba(0,0,0,.5)'; g.fillRect(x, y, 86, 13);
   for (let i = 0; i < faith; i++){
     g.fillStyle = full ? (Math.sin(clock*9 + i*0.7) > 0 ? '#bfefff' : '#4fc3ff') : '#ffd23f';
-    g.fillRect(12 + i*8.3, 20, 7, 9);
+    g.fillRect(x + 2 + i*8.3, y + 2, 7, 9);
   }
-  g.strokeStyle = full ? '#bfefff' : '#e8c15a'; g.lineWidth = 1.5; g.strokeRect(10, 18, 86, 13);
-  if (!B && state !== 'storm') label('FAITH', 53, 40, 11, '#ffe98a');
+  g.strokeStyle = full ? '#bfefff' : '#e8c15a'; g.lineWidth = 1.5; g.strokeRect(x, y, 86, 13);
+  label('FAITH', x + 43, y - 9, 11, '#ffe98a');
 }
 function drawSmiteButton(){
   if (!canSmite()) return;
@@ -908,8 +796,6 @@ function drawSmiteButton(){
   label('SMITE', x, y + 21, 13);
 }
 
-faith = loadFaith(); planHarpies();
-
 /* ---------- input ---------- */
 let dragX = null, dragId = null;
 const slashes = new Map();                       // finger positions while slashing souls
@@ -917,28 +803,31 @@ const trail = new Map();                         // finger positions during the 
 function press(x){
   if ((state === 'won' || state === 'lost') && clock - endedAt < 0.9){ dragX = x; return; }  // no accidental skip
   if (state === 'ready') state = 'run';
-  else if (state === 'won'){ level++; store.set(level); reset('run'); }
+  else if (state === 'won'){ if (!cine) continueRun(); }
   else if (state === 'lost') reset('run');
   dragX = x;
 }
 cv.addEventListener('pointerdown', e => {
   e.preventDefault();
   const x = e.clientX, y = e.clientY;
-  if (Math.hypot(x - (W - 28), y - 24) < 30){ Sound.unlock(); Sound.toggle(); return; }
+  if (Math.hypot(x - (W - 28), y - 24) < 19){ Sound.unlock(); Sound.toggle(); return; }
+  if (overlay){ overlayDown(e); return; }
+  if (canPause() && Math.hypot(x - pauseButtonAt().x, y - pauseButtonAt().y) < 21){ pause(); return; }
   if (cine) return;                                // let the moment play
   if (canSmite() && Math.hypot(x - smiteButtonAt().x, y - smiteButtonAt().y) < 46){ smite(); return; }
   if (state === 'storm'){
     try { cv.setPointerCapture(e.pointerId); } catch(_){}
     stormTap(clamp(Math.floor(x / (W/3)), 0, 2), e.pointerId); return;
   }
-  if (state === 'ready' && level > 1 && y > H - 60){ level = 1; store.set(1); faith = 0; saveFaith(); reset(); return; }
   if (tapHarpy(x, y)) return;
+  if (tapMob(x, y) && dragId !== null) return;      // a second finger zaps without taking the wheel
   if (state === 'battle' && B.mode === 'staggered'){
     try { cv.setPointerCapture(e.pointerId); } catch(_){}
     trail.set(e.pointerId, {x, y}); return;
   }
   lastAt.set(e.pointerId, {x, y, t:e.timeStamp});
   if (wallTap(x, y)) return;
+  if (trialDown(e.pointerId, x, y)) return;
   if (state === 'battle' && B.sp && B.sp.noSteer){
     try { cv.setPointerCapture(e.pointerId); } catch(_){}
     slashes.set(e.pointerId, {x, y, t:e.timeStamp}); return;
@@ -950,6 +839,7 @@ cv.addEventListener('pointerdown', e => {
   press(x); dragId = e.pointerId;
 });
 cv.addEventListener('pointermove', e => {
+  if (overlay) return;
   if (pending && Math.hypot(e.clientX - pending.x, e.clientY - pending.y) >= 16) pending = null;
   if (state === 'battle' && B.mode === 'staggered'){
     if (e.pointerType === 'mouse' && !e.buttons) return;
@@ -974,6 +864,7 @@ cv.addEventListener('pointermove', e => {
   const prev = lastAt.get(e.pointerId);
   lastAt.set(e.pointerId, {x:e.clientX, y:e.clientY, t:e.timeStamp});
   if (e.pointerId === spent.id && performance.now() < spent.until){ if (e.pointerId === dragId) dragX = e.clientX; return; }
+  if (!(e.pointerType === 'mouse' && !e.buttons) && trialMove(e.pointerId, e.clientX, e.clientY)){ if (e.pointerId === dragId) dragX = e.clientX; return; }
   if (swipeLive() && !(e.pointerType === 'mouse' && !e.buttons)){      // watch for a swipe while steering carries on
     if (prev && !flick.some(p => p.id === e.pointerId && e.timeStamp - p.t <= FLICK_TIME))     // finger was resting
       flick.push({id:e.pointerId, x:prev.x, y:prev.y, t:Math.max(prev.t, e.timeStamp - 16), tx});
@@ -983,11 +874,13 @@ cv.addEventListener('pointermove', e => {
     }
   }
   if (e.pointerId !== dragId || dragX === null || state === 'storm') return;
-  tx = clamp(tx + (e.clientX - dragX) / (W*0.3), -0.55, 0.55);
+  tx = clamp(tx + (e.clientX - dragX) / (W*(0.36 - 0.025*lvl('sandals'))), -0.82, 0.82);
   dragX = e.clientX;
 });
 function liftFinger(e){
+  overlayUp(e);
   stormRelease(e.pointerId);
+  trialUp(e.pointerId, e.type === 'pointercancel');
   if (swipeLive() && e.type === 'pointerup') trackFlick(e.pointerId, e.clientX, e.clientY, e.timeStamp);
   flick = flick.filter(p => p.id !== e.pointerId);
   const sl = slashes.get(e.pointerId);              // a quick flick may only show its end here
@@ -1006,12 +899,21 @@ addEventListener('pointerup', liftFinger);
 addEventListener('pointercancel', liftFinger);
 cv.addEventListener('touchmove', e => e.preventDefault(), {passive:false});
 const KEYS = {j:0, k:1, l:2};
-addEventListener('keyup', e => { const l = KEYS[e.key.toLowerCase()]; if (l !== undefined) stormRelease('key' + l); });
+const held = {left:false, right:false};
+const steerKey = k => k === 'arrowleft' || k === 'a' ? 'left' : k === 'arrowright' || k === 'd' ? 'right' : null;
+addEventListener('keyup', e => { const side = steerKey(e.key.toLowerCase()); if (side) held[side] = false; if (e.key.toLowerCase() === 'e') trialKey(false); const l = KEYS[e.key.toLowerCase()]; if (l !== undefined) stormRelease('key' + l); });
 addEventListener('keydown', e => {
   const k = e.key.toLowerCase();
+  if (overlay){
+    if (overlay.type === 'pause'){ if (k === 'p' || k === ' ' || k === 'escape') overlay = null; }
+    else if (k === '1' || k === '2' || k === '3') choose(+k - 1);
+    return;
+  }
   if (state === 'storm'){ if (KEYS[k] !== undefined && !e.repeat) stormTap(KEYS[k], 'key' + KEYS[k]); return; }
-  if (k === 'arrowleft' || k === 'a') tx = -0.5;
-  if (k === 'arrowright' || k === 'd') tx = 0.5;
+  if (k === 'p' || k === 'escape'){ pause(); return; }
+  if (steerKey(k) && !(miniReady())) held[steerKey(k)] = true;
+  if (k === 'x'){ const m = mobs.find(m => m.shield && m.z < 26); if (m) breakShield(m); }
+  if (k === 'z'){ const m = mobs.find(m => !m.dead && (m.kind === 'archer' || m.kind === 'flyer')); if (m){ const q = screenOf(m); tapMob(q.x, q.y); } }
   if ((k === ' ' || k === 'enter') && state !== 'run' && state !== 'battle'){ press(0); dragX = null; }
   if (k === 'h' && harpies.length) tapHarpy(harpies[0].x, harpies[0].y);
   if (cine && k !== 'm') return;
@@ -1022,6 +924,7 @@ addEventListener('keydown', e => {
     return;
   }
   if (k === 'f') smite();
+  if (k === 'e' && trial()){ if (!e.repeat) trialKey(true); return; }
   if (state === 'battle' && B.sp && B.sp.seq && (k === '1' || k === '2' || k === '3')){ const q = B.sp.at(+k - 1); B.sp.tap(q.x, q.y); return; }
   if (state === 'battle' && B.mode === 'staggered' && (k === 'arrowdown' || k === 's')){ catchSwipe(); return; }
   if (k === 'e' && state === 'battle' && (B.stone || B.sp)){
@@ -1038,8 +941,958 @@ addEventListener('keydown', e => {
 });
 const clamp = (v,a,b) => Math.max(a, Math.min(b, v));
 
+/* ================= the endless run ================= */
+const AIM = 0.34, BOLT_RANGE = 17, BOLT_EVERY = 0.34, SPAWN_Z = 36;
+const REGIONS = ['OLYMPUS', 'THE AEGEAN', 'THE UNDERWORLD'];
+const region = () => (level - 1) % REGIONS.length;
+
+/* ---------- boons: pick one of three, up to level 5 ---------- */
+const BOONS = {
+  fork:    {name:'Forked Bolt', god:'Hephaestus', icon:'⚡', atk:true, text:l => `Your lightning jumps to ${[1,2,3,4,8][l-1]} more`},
+  tide:    {name:'Tidal Wave', god:'Poseidon', icon:'🌊', atk:true, text:l => l === 1 ? 'A wave sweeps the whole road' : 'Stronger, more frequent waves'},
+  arrows:  {name:'Sun Arrows', god:'Apollo', icon:'☀️', atk:true, text:l => `Shoots down flyers and archers${l > 2 ? ', ' + (l > 4 ? 3 : 2) + ' at once' : ''}`},
+  moon:    {name:'Moon Volley', god:'Artemis', icon:'🌙', atk:true, text:l => l === 1 ? 'Arrows pierce everything ahead' : 'Wider, faster volleys'},
+  spears:  {name:'War Spears', god:'Ares', icon:'🔱', atk:true, text:l => `${l + 1} spears circle you`},
+  gorgon:  {name:"Gorgon's Head", god:'Perseus', icon:'🐍', atk:true, text:l => `Turns monsters to stone for ${[2,2.5,3,3.5,4][l-1]}s`},
+  twister: {name:'Whirlwind', god:'Aeolus', icon:'🌪️', atk:true, text:l => l > 3 ? 'Two twisters roam the road' : 'A twister roams the road'},
+  soul:    {name:'Soulfire', god:'Hades', icon:'🔥', atk:true, text:l => l === 1 ? 'Slain monsters explode' : 'Bigger, hotter explosions'},
+  vine:    {name:'Vine Snare', god:'Dionysus', icon:'🍇', atk:true, text:l => `The horde moves ${[15,22,30,38,45][l-1]}% slower`},
+  owl:     {name:'War Owl', god:'Athena', icon:'🦉', atk:true, text:l => l === 1 ? 'Swoops on the biggest threat' : 'Swoops harder and more often'},
+  aegis:   {name:'Aegis', god:'Zeus', icon:'🛡️', text:l => `Blocks a hit, recharges in ${[22,18,15,12,9][l-1]}s`},
+  sandals: {name:'Winged Sandals', god:'Hermes', icon:'👟', text:() => 'Move faster, longer to swipe'},
+  ambrosia:{name:'Ambrosia', god:'Hestia', icon:'🍯', text:l => `Heal ${[0.25,0.4,0.55,0.7,0.9][l-1]} health a second`},
+  titan:   {name:"Titan's Strength", god:'Atlas', icon:'💪', text:l => `+${l*20}% damage`},
+  kronos:  {name:'Sands of Kronos', god:'Kronos', icon:'⏳', text:l => `Attacks fire ${[10,18,26,33,40][l-1]}% faster`},
+  siren:   {name:"Siren's Pull", god:'The Sirens', icon:'🎵', text:() => 'Draws essence from farther away'},
+  fleece:  {name:'Golden Fleece', god:'Jason', icon:'🐏', text:l => `Cheat death once, revive with ${[30,40,50,60,80][l-1]}%`},
+  charm:   {name:"Aphrodite's Charm", god:'Aphrodite', icon:'💗', text:l => l === 1 ? 'Monsters switch sides' : 'Charm more monsters, more often'},
+  // evolutions
+  tempest: {name:'TEMPEST', god:'Poseidon & Aeolus', icon:'🌊', atk:true, evo:true, text:() => 'Waves and twisters at once'},
+  skysplitter:{name:'SKYSPLITTER', god:'Hephaestus & Atlas', icon:'⚡', atk:true, evo:true, text:() => 'Colossal bolts that arc through everything'},
+  chariot: {name:'SUN CHARIOT', god:'Apollo & Kronos', icon:'☀️', atk:true, evo:true, text:() => 'A blazing chariot rides down the road'},
+  mirror:  {name:'MIRROR SHIELD', god:'Perseus & Zeus', icon:'🐍', atk:true, evo:true, text:() => 'Every block turns the road to stone'}
+};
+const EVOLUTIONS = [{from:'tide', with:'twister', to:'tempest', merge:true}, {from:'fork', with:'titan', to:'skysplitter'},
+                    {from:'arrows', with:'kronos', to:'chariot'}, {from:'gorgon', with:'aegis', to:'mirror'}];
+const MAX_LEVEL = 5, SLOTS = {atk:3, bless:2};
+const lvl = id => (R && R.boons[id]) || 0;
+const boonTotal = () => R ? Object.entries(R.boons).reduce((a,[id,l]) => a + (BOONS[id].evo ? 6 : l), 0) : 0;
+const slotsUsed = atk => Object.keys(R.boons).filter(id => !!BOONS[id].atk === atk).length;
+const dmgMul = () => 1 + 0.2*lvl('titan');
+const cdMul = () => 1 - [0,0.10,0.18,0.26,0.33,0.40][lvl('kronos')];
+const slowMul = () => 1 - [0,0.15,0.22,0.30,0.38,0.45][lvl('vine')];
+const magnet = () => 0.28 + 0.1*lvl('siren');
+const aegisCd = () => [0,22,18,15,12,9][lvl('aegis')] * (lvl('mirror') ? 0.5 : 1);
+const essenceNeed = n => Math.round(6 + n*3 + n*n*0.12);
+
+function freshRun(){
+  return {t:0, total:0, kills:0, bosses:0, essence:0, picks:0, owed:[], boons:{}, cd:{}, aegisT:0, fleeceUsed:false,
+          spawnT:1.2, harpyT:20, rockT:14, phase:null, plan:null, step:0, seen:{}, deathBy:''};
+}
+function newWorld(){
+  R = freshRun(); mobs = []; orbs = []; darts = []; fx = []; overlay = null; tide = null; hint = null;
+  return {items:[], bossZ:Infinity, boss:1, best:100};
+}
+
+/* ---------- health ---------- */
+function lethal(){                               // returns true if this really is the end
+  if (lvl('fleece') && !R.fleeceUsed){
+    R.fleeceUsed = true;
+    count = [0,30,40,50,60,80][lvl('fleece')];
+    banner = {text:'GOLDEN FLEECE!', sub:'death cheated, once', t:2.2};
+    flashT = 0.3; shake = 24; Sound.victory();
+    for (const m of mobs) if (m.z < 14) killMob(m, true);
+    const p = proj(px, 0);
+    emit(p.x, p.y - zeusSize()*0.7, 90, {area:30, spread:460, up:520, life:1.2, size:8, colors:['#ffd23f','#fff2b0','#fff'], floor:p.y});
+    return false;
+  }
+  return true;
+}
+function endRun(){
+  state = 'lost'; endedAt = clock + 0.4; overlay = null; hint = null;
+  Sound.rain(false); Sound.defeat();
+  const earned = Math.floor(R.kills/6) + R.bosses*40 + Math.floor(R.total/12);
+  let total = earned, best = 0;
+  try {
+    total += parseInt(localStorage.getItem('woz-drachmas'), 10) || 0;
+    best = parseInt(localStorage.getItem('woz-best'), 10) || 0;
+    localStorage.setItem('woz-drachmas', total);
+    if (R.total > best) localStorage.setItem('woz-best', Math.floor(R.total));
+  } catch(e){}
+  R.result = {earned, total, best, record: Math.floor(R.total) > best};
+}
+// every ordinary hit goes through here
+function damage(n, why){
+  if (state === 'lost' || state === 'won' || tide) return;
+  if (lvl('aegis') && R.aegisT <= 0){
+    R.aegisT = aegisCd(); Sound.clang(); shake = Math.max(shake, 8);
+    pops.push({text:'BLOCKED', good:true, t:0});
+    const p = proj(px, 0), y = p.y - zeusSize()*0.7;
+    emit(p.x, y, 30, {area:30, spread:320, up:300, life:.7, size:6, colors:['#ffe14a','#fff','#c99316'], floor:p.y});
+    if (lvl('mirror')) petrify_all(26, 4);
+    return;
+  }
+  n = Math.round(n);
+  count = Math.max(0, count - n); hurtT = Math.min(0.4, 0.14 + n*0.009); shake = Math.max(shake, 6 + n*0.5);
+  Sound.hurt(); pops.push({text:'-' + n, good:false, t:0});
+  if (why) R.deathBy = why;
+  if (count <= 0 && lethal()) endRun();
+}
+function heal(n){ count = Math.min(HPMAX, count + n); }
+
+/* ---------- Poseidon: a fall or a crash costs dearly, but need not end it ---------- */
+const POSEIDON_COST = 35, TIDE_TIME = 1.9;
+function poseidon(why, it){
+  const spare = lvl('fleece') && !R.fleeceUsed;
+  if (count <= POSEIDON_COST && !spare){ R.deathBy = why === 'fell' ? 'You fell into the sea' : 'The fortress wall crushed you'; die(why); return false; }
+  it.done = true; flight = null; stamp = null; banner = null; flick = [];
+  count -= POSEIDON_COST;
+  if (count <= 0){ count = 0; lethal(); }
+  tide = {t:0, why, it, moved:false};
+  mobs = []; darts = []; harpies = [];
+  hurtT = 0.4; shake = 20; Sound.hurt(); Sound.whoosh(); Sound.rain(true);
+  return true;
+}
+function updateTide(dt){
+  const a = tide; a.t += dt;
+  if (!a.moved && a.t >= 0.6){                       // the wave takes him over the obstacle
+    a.moved = true; Sound.boom(); Sound.farThunder(); shake = 26;
+    if (a.why === 'fell') dist = Math.max(dist, a.it.z + runSpeed(level)*GAP_TIME + 2);
+    else { a.it.done = false; blowWall(a.it); dist = Math.max(dist, a.it.z + 2); banner = null; }
+  }
+  if (a.t >= TIDE_TIME){ tide = null; Sound.rain(false); Sound.boom(); blast(0.5); }
+}
+function tideLift(){                                // how far above (or below) the road Zeus is
+  const t = tide.t;
+  if (t < 0.45) return -H*0.2*(t/0.45)*(t/0.45);
+  if (t < 1.2){ const k = (t - 0.45)/0.75; return -H*0.2 + H*0.46*Math.sin(k*Math.PI/2); }
+  const k = (t - 1.2)/(TIDE_TIME - 1.2); return H*0.26*(1 - k*k);
+}
+function drawTide(front){
+  if (!tide) return;
+  const t = tide.t, q = proj(px, 0);
+  const rise = clamp(t < 1.2 ? (t - 0.1)/0.6 : (TIDE_TIME - t)/0.6, 0, 1);
+  if (rise <= 0) return;
+  const crest = H + 40 - rise*(H + 40 - (q.y - tideLift() + (front ? 6 : -34)));
+  const pts = [-30, H + 40];
+  for (let x = -30; x <= W + 30; x += 22){
+    const near = Math.exp(-Math.pow((x - q.x)/(W*0.3), 2));
+    pts.push(x, crest + (1 - near)*H*0.14 + Math.sin(x*0.045 + clock*9 + (front ? 2 : 0))*9);
+  }
+  pts.push(W + 30, H + 40);
+  poly(pts, front ? 'rgba(25,120,170,.78)' : 'rgba(12,70,120,.92)');
+  const edge = pts.slice(2, -2);
+  line(edge, '#dff6ff', front ? 6 : 4);
+  for (let i = 0; i < edge.length; i += 4) circle(edge[i] + Math.sin(clock*13 + i)*5, edge[i+1] - 7 - (i % 3)*4, 3 + (i % 5), 'rgba(235,250,255,.85)');
+  if (front){
+    label('POSEIDON SAVES YOU!', W/2, H*0.24, Math.min(30, W/13), '#9fe4ff');
+    label('-' + POSEIDON_COST + ' health', W/2, H*0.24 + 30, 18, '#ff9a9a');
+  }
+}
+
+/* ---------- monsters ---------- */
+const MOB = {
+  grunt: {hp:18, spd:5.2, size:0.30, hit:7,  drop:1, reach:0.27},
+  swarm: {hp:5,  spd:6.6, size:0.15, hit:2,  drop:0.34, reach:0.2},
+  brute: {hp:70, spd:3.8, size:0.52, hit:18, drop:6, reach:0.36},
+  archer:{hp:22, spd:6.0, size:0.34, hit:12, drop:3, reach:0.3},
+  flyer: {hp:14, spd:6.0, size:0.30, hit:12, drop:2, reach:0.3}
+};
+const HINTS = {
+  grunt:  ['STEER TO AIM', 'Zeus fires on his own. Grab the essence!'],
+  swarm:  ['SWARM!', 'Sweep your lightning across them'],
+  archer: ['SKELETON ARCHER!', 'Tap it before it fires'],
+  brute:  ['SHIELDED BRUTE!', 'Flick your finger across it to break the shield'],
+  flyer:  ['HARPY ATTACK!', 'Tap it, or move off the red mark']
+};
+const hpScale = () => 1 + 0.7*(level - 1) + R.total/330;
+const hitScale = () => 1 + 0.18*(level - 1);
+function addMob(kind, x, z){
+  const d = MOB[kind], m = {kind, x, z, hp:d.hp*hpScale(), t:Math.random()*9, flinch:0, stone:0, charm:0, shield: kind === 'brute',
+    face: Math.random() < 0.5 ? 'Cyclops' : 'Minotaur', charge:0, shots:3, dive:null};
+  m.max = m.hp; mobs.push(m);
+  if (!R.seen[kind]){ R.seen[kind] = true; hint = {title:HINTS[kind][0], sub:HINTS[kind][1], t:3.6}; }
+  return m;
+}
+function spawnGroup(){
+  const t = R.total, alive = k => mobs.filter(m => m.kind === k).length;
+  const open = {grunt:true, swarm:t > 22, archer:t > 40 && alive('archer') < 2, brute:t > 62 && alive('brute') < 1 + Math.floor(level/2), flyer:t > 85 && alive('flyer') < 2};
+  const weight = {grunt:5, swarm:2.2, archer:1.4, brute:1.3, flyer:1.1};
+  let kind = Object.keys(open).find(k => open[k] && !R.seen[k]);       // meet each new foe as it unlocks
+  if (!kind){
+    const list = Object.keys(open).filter(k => open[k]);
+    let r = Math.random()*list.reduce((a,k) => a + weight[k], 0);
+    kind = list.find(k => (r -= weight[k]) <= 0) || 'grunt';
+  }
+  const x = rand(-0.62, 0.62), z = SPAWN_Z;
+  if (kind === 'grunt'){
+    const n = Math.min(6, 2 + Math.floor(t/100) + (level > 1 ? 1 : 0));
+    for (let i = 0; i < n; i++) addMob('grunt', clamp(x + rand(-.22,.22), -.82, .82), z + i*1.7 + rand(0,1));
+  } else if (kind === 'swarm'){
+    const n = Math.min(18, 9 + level*2 + Math.floor(t/120));
+    for (let i = 0; i < n; i++) addMob('swarm', clamp(x + rand(-.3,.3), -.85, .85), z + rand(0,7));
+  } else if (kind === 'brute') addMob('brute', x*0.8, z - 6);
+  else if (kind === 'archer'){ addMob('archer', (Math.random() < 0.5 ? -1 : 1)*rand(0.25, 0.7), z - 6); }
+  else addMob('flyer', x, 24);
+}
+function dropEssence(x, z, v){ orbs.push({x, z: Math.max(0.8, z), v, t:Math.random()*6}); if (orbs.length > 60) gainEssence(orbs.shift().v); }
+function killMob(m, quiet){
+  if (m.dead) return;
+  m.dead = true; R.kills++;
+  const d = MOB[m.kind], p = proj(m.x, m.z), u = halfW()*d.size*p.s;
+  if (p.y > 0){
+    if (m.kind === 'swarm') emit(p.x, p.y - u, 6, {spread:150, up:180, life:.55, size:3 + 4*p.s, colors:['#7a3a9a','#fff','#9fe4ff'], floor:p.y});
+    else {
+      bodies.push({kind: m.kind === 'flyer' ? 'Harpy' : m.face, x:p.x, y:p.y - u*0.4, u, vx:rand(-190,190), vy:-rand(240,460), a:0, va:rand(-9,9), t:0});
+      emit(p.x, p.y - u*0.6, 14, {spread:220, up:280, life:.8, size:3 + 7*p.s, colors:['#c32c3c','#fff','#9fe4ff','#ffd23f'], floor:p.y});
+    }
+  }
+  if (m.kind === 'brute' || (!quiet && Math.random() < 0.3)) Sound.monsterDie();
+  dropEssence(m.x, m.z, d.drop);
+  if (lvl('soul') && state === 'run'){
+    const l = lvl('soul'), rad = 0.25 + l*0.07;
+    fx.push({type:'boom', t:0, dur:0.35, x:m.x, z:m.z, rad});
+    for (const o of mobs) if (!o.dead && Math.abs(o.x - m.x) < rad && Math.abs(o.z - m.z) < 3 + l*0.6) hitMob(o, [0,7,11,16,22,30][l]*dmgMul(), 'soul');
+  }
+}
+function breakShield(m){
+  m.shield = false;
+  const p = proj(m.x, m.z), u = halfW()*MOB.brute.size*p.s;
+  emit(p.x, p.y - u*0.6, 30, {spread:340, up:320, life:.9, size:5 + 9*p.s, colors:['#c99316','#ffe14a','#8a5a24'], floor:p.y});
+  Sound.clang(); Sound.strike(0.35); shake = Math.max(shake, 12); freeze = 0.05;
+  zapTo(p.x, p.y - u*0.6);
+}
+// returns true if it got through
+function hitMob(m, dmg, src){
+  if (m.dead || m.charm > 0) return false;
+  if (m.shield){
+    if (src === 'owl' || src === 'smite') breakShield(m);
+    else { m.clink = 0.1; return false; }
+  }
+  m.hp -= dmg*(m.stone > 0 ? 2 : 1); m.flinch = 0.08;
+  if (m.hp <= 0) killMob(m);
+  return true;
+}
+function petrify_all(range, secs){
+  fx.push({type:'gaze', t:0, dur:0.6, range});
+  for (const m of mobs) if (!m.dead && m.z > -1 && m.z < range && m.charm <= 0){ m.stone = secs; m.shield = false; m.dive = null; }
+  Sound.crumble(); shake = Math.max(shake, 8);
+}
+function updateMobs(dt){
+  const slow = slowMul(), fast = 1 + 0.06*(level - 1);
+  for (const m of mobs){
+    if (m.dead) continue;
+    const d = MOB[m.kind];
+    m.t += dt; m.flinch = Math.max(0, m.flinch - dt); m.clink = Math.max(0, (m.clink || 0) - dt);
+    if (m.charm > 0){                                        // switched sides: charges back up the road
+      m.charm -= dt; m.z += 7*dt;
+      for (const o of mobs) if (o !== m && !o.dead && o.charm <= 0 && Math.abs(o.x - m.x) < 0.3 && Math.abs(o.z - m.z) < 1.6) hitMob(o, 40*dt*dmgMul(), 'charm');
+      if (m.charm <= 0 || m.z > 34){ m.dead = true; dropEssence(px, 3, d.drop); }
+      continue;
+    }
+    if (m.stone > 0){ m.stone -= dt; m.z -= runSpeed(level)*0.35*dt; }       // a statue just slides toward you
+    else if (m.kind === 'archer'){
+      if (m.z > 20 || m.shots <= 0){ m.z -= d.spd*slow*dt; }
+      else {
+        m.z += (20 - m.z)*Math.min(1, dt*3);
+        m.charge += dt*slow/Math.max(1.7, 2.5 - 0.15*level);
+        if (m.charge >= 1){
+          m.charge = -0.7; m.shots--;
+          darts.push({x:px, from:m.x, z:m.z, z0:m.z, t:0, dur:0.85/ (0.5 + slow/2)});
+          Sound.whoosh();
+        }
+      }
+    } else if (m.kind === 'flyer'){
+      if (!m.dive){
+        m.z += (13 - m.z)*Math.min(1, dt*1.6); m.x += Math.sin(m.t*2.2)*0.4*dt;
+        if (m.t % 100 > 1 && (m.charge += dt*slow) > 1.5){ m.dive = {x:px, t:0, x0:m.x, z0:m.z}; Sound.screech(); }
+      } else {
+        const a = m.dive; a.t += dt*slow;
+        const warn = 0.65, fall = 0.4;
+        if (a.t > warn){
+          const k = Math.min(1, (a.t - warn)/fall);
+          m.x = a.x0 + (a.x - a.x0)*k; m.z = a.z0 + (0 - a.z0)*k;
+          if (k >= 1){
+            if (Math.abs(px - a.x) < d.reach) damage(d.hit*hitScale(), 'A harpy tore you from the bridge');
+            m.dead = true;
+          }
+        }
+      }
+    } else {
+      m.z -= d.spd*slow*fast*dt;
+      if (m.z < 22) m.x += clamp(px - m.x, -1, 1)*(m.kind === 'swarm' ? 0.5 : m.kind === 'brute' ? 0.3 : 0.22)*slow*dt;
+      if (m.kind === 'swarm') m.x = clamp(m.x + Math.sin(m.t*7)*0.25*dt, -0.9, 0.9);
+    }
+    if (!m.dead && m.z <= 0.8){
+      if (!m.passed && Math.abs(m.x - px) < d.reach){
+        if (m.stone > 0) killMob(m);
+        else { damage(d.hit*hitScale(), m.kind === 'brute' ? 'A brute ran you down' : m.kind === 'swarm' ? 'The swarm overwhelmed you' : 'The horde dragged you down'); m.dead = true;
+          const p = proj(px, 0.3); emit(p.x, p.y - 30, 14, {spread:220, up:260, life:.6, size:6, colors:['#c32c3c','#ffd23f','#fff'], floor:p.y}); }
+        if (state === 'lost') return;
+      }
+      m.passed = true;
+    }
+    if (m.z < -3) m.dead = true;
+  }
+  mobs = mobs.filter(m => !m.dead);
+  for (const a of darts){
+    a.t += dt;
+    if (a.t >= a.dur){
+      a.dead = true;
+      if (Math.abs(px - a.x) < 0.22) damage(12*hitScale(), 'An arrow found its mark');
+      else Sound.crumble();
+    }
+  }
+  darts = darts.filter(a => !a.dead);
+}
+const screenOf = m => { const p = proj(m.x, m.z), u = halfW()*MOB[m.kind].size*p.s; return {x:p.x, y: p.y - u*(m.kind === 'flyer' ? 1.6 + (m.dive ? 0 : 1.2) : 0.6), u}; };
+// tap an archer or a harpy to fry it
+function tapMob(x, y){
+  if (state !== 'run') return false;
+  let best = null, bd = 48;
+  for (const m of mobs){
+    if (m.dead || (m.kind !== 'archer' && m.kind !== 'flyer')) continue;
+    const q = screenOf(m), dd = Math.hypot(x - q.x, y - q.y);
+    if (dd < bd){ bd = dd; best = m; }
+  }
+  if (!best) return false;
+  const q = screenOf(best);
+  zapTo(q.x, q.y); smiteHits.push({x:q.x, y:q.y, t:0.15, seed:Math.floor(Math.random()*999)}); sparks(q.x, q.y, 24);
+  Sound.strike(0.45); shake = Math.max(shake, 8);
+  killMob(best);
+  return true;
+}
+// does this bit of a finger's path cross a shield?
+function shieldCrossed(ax, ay, bx, by){
+  return mobs.find(m => {
+    if (m.dead || !m.shield || m.z > 26 || m.z < -0.5) return false;
+    const q = screenOf(m), vx = bx - ax, vy = by - ay, l2 = vx*vx + vy*vy || 1;
+    const k = clamp(((q.x - ax)*vx + (q.y - ay)*vy)/l2, 0, 1);
+    return Math.hypot(ax + vx*k - q.x, ay + vy*k - q.y) < Math.max(46, q.u*0.6 + 24);
+  });
+}
+const shieldUp = () => state === 'run' && mobs.some(m => m.shield && m.z < 26);
+
+/* ---------- essence ---------- */
+function gainEssence(v){
+  R.essence += v;
+  while (R.essence >= essenceNeed(R.picks)){
+    R.essence -= essenceNeed(R.picks); R.picks++; R.owed.push({gold:false});
+  }
+}
+function updateOrbs(dt){
+  const reach = magnet();
+  for (const o of orbs){
+    o.t += dt;
+    o.z -= runSpeed(level)*0.55*dt;
+    if (o.z < 3 + lvl('siren')*1.5 && Math.abs(o.x - px) < reach*2) o.x += (px - o.x)*Math.min(1, dt*7);
+    if (o.z <= 0.7 && Math.abs(o.x - px) < reach){ o.dead = true; gainEssence(o.v); if (clock - (R.chime || 0) > 0.07){ R.chime = clock; Sound.tick(); } }
+    else if (o.z < -2) o.dead = true;
+  }
+  orbs = orbs.filter(o => !o.dead);
+}
+
+/* ---------- lightning: Zeus fires on his own at whatever is in his sights ---------- */
+function shoot(dt){
+  const onBoss = state === 'battle' && B.mode !== 'intro' && foe > 0;
+  R.cd.bolt = (R.cd.bolt || 0) - dt;
+  if (R.cd.bolt > 0) return;
+  const split = lvl('skysplitter'), width = (split ? 6 : 1.4 + zTier()*0.45);
+  const power = 10*dmgMul()*(split ? 2.6 : 1);
+  let target = null;
+  if (state === 'run'){
+    let best = 1e9;
+    for (const m of mobs){
+      if (m.dead || m.charm > 0 || m.z <= 0 || m.z > BOLT_RANGE || Math.abs(m.x - px) > AIM*(split ? 1.8 : 1)) continue;
+      if (m.kind === 'flyer' && !m.dive) continue;
+      const score = m.z + (m.shield ? 30 : 0);
+      if (score < best){ best = score; target = m; }
+    }
+  }
+  if (!target && !onBoss) return;
+  R.cd.bolt = BOLT_EVERY*cdMul()*(split ? 1.4 : 1);
+  const tx2 = onBoss ? B.x + (Math.random() - 0.5)*0.2 : target.x, tz = onBoss ? B.z : target.z;
+  shots.push({t:0, x1:tx2, z1:tz, life:0.11, width, seed: Math.floor(Math.random()*1e9)});
+  Sound.zap(0);
+  const q = proj(tx2, tz), hy = q.y - halfW()*0.18*q.s;
+  emit(q.x, hy, 6, {spread:170, up:230, life:.5, size:3.5, colors:ELECTRIC, shape:'spark', floor:q.y});
+  if (onBoss){
+    bossBleed(power*(1 + 0.14*lvl('fork') + (split ? 0.3 : 0)));
+    B.flinch = 0.06;
+    return;
+  }
+  const through = hitMob(target, power, 'bolt');
+  // forked lightning leaps from one body to the next
+  let jumps = split ? 9 : [0,1,2,3,4,8][lvl('fork')], from = target;
+  const used = new Set([target]);
+  while (through && jumps-- > 0){
+    let next = null, nd = split ? 14 : 7;
+    for (const m of mobs){
+      if (m.dead || used.has(m) || m.charm > 0 || m.z < 0 || m.z > 30) continue;
+      const dd = Math.abs(m.x - from.x)*8 + Math.abs(m.z - from.z);
+      if (dd < nd){ nd = dd; next = m; }
+    }
+    if (!next) break;
+    used.add(next);
+    const a = proj(from.x, from.z), b = proj(next.x, next.z);
+    zapFx.push({x1:a.x, y1:a.y - halfW()*0.15*a.s, x2:b.x, y2:b.y - halfW()*0.15*b.s, t:0.07, seed:Math.floor(Math.random()*1e9)});
+    hitMob(next, power*0.75, 'bolt');
+    from = next;
+  }
+}
+function bossBleed(n){
+  if (state !== 'battle' || foe <= 0) return;
+  foe = Math.max(0, foe - Math.max(1, Math.round(n)));
+  if (foe === 0) bossDown();
+}
+
+/* ---------- boon attacks ---------- */
+function ready(id, every, dt){
+  R.cd[id] = (R.cd[id] === undefined ? every*0.4 : R.cd[id]) - dt;
+  if (R.cd[id] > 0) return false;
+  R.cd[id] = every*cdMul();
+  return true;
+}
+const foesNear = test => mobs.filter(m => !m.dead && m.charm <= 0 && m.z > -0.5 && m.z < 34 && (!test || test(m)));
+function updateBoons(dt){
+  const boss = state === 'battle' && B.mode !== 'intro' && foe > 0, run = state === 'run';
+  R.aegisT = Math.max(0, R.aegisT - dt);
+  if (lvl('ambrosia')) heal([0,0.25,0.4,0.55,0.7,0.9][lvl('ambrosia')]*dt);
+  if (!run && !boss) return;
+  const D = dmgMul(), some = run && foesNear().length > 0;
+  const tide0 = lvl('tide'), storm = lvl('tempest');
+  if (tide0 && (some || boss) && ready('tide', [0,9,8,7,6.5,6][tide0], dt)){ wave([0,14,20,28,36,50][tide0]*D); }
+  if (storm && (some || boss) && ready('tempest', 5, dt)){ wave(60*D); twist(-0.5, 1.5, 55*D); twist(0.5, -1.5, 55*D); }
+  const tw = lvl('twister');
+  if (tw && (some || boss) && ready('twister', [0,8,7,6,5,4.2][tw], dt)) for (let i = 0; i < (tw > 3 ? 2 : 1); i++) twist(i ? 0.55 : -0.55*(Math.random() < 0.5 ? -1 : 1), i ? -1.3 : 1.3, (20 + tw*7)*D);
+  const ar = lvl('arrows') || (lvl('chariot') ? 5 : 0);
+  if (ar && (some || boss) && ready('arrows', [0,2.4,2,1.7,1.4,1.1][ar], dt)){
+    const prio = m => m.kind === 'flyer' ? 0 : m.kind === 'archer' ? 1 : 2;
+    const list = foesNear(m => m.kind === 'flyer' || m.kind === 'archer' || m.z > 8).sort((a,b) => prio(a) - prio(b) || a.z - b.z);
+    for (const m of list.slice(0, ar > 4 ? 3 : ar > 2 ? 2 : 1)){
+      const q = screenOf(m);
+      fx.push({type:'sunarrow', t:0, dur:0.2, x:q.x, y:q.y});
+      hitMob(m, (14 + ar*4)*D, 'arrows');
+    }
+    if (boss){ const b = bossBox(); fx.push({type:'sunarrow', t:0, dur:0.2, x:b.x, y:b.y - b.u*0.7}); bossBleed((6 + ar*2)*D); }
+  }
+  if (lvl('chariot') && (some || boss) && ready('chariot', 6, dt)){
+    fx.push({type:'chariot', t:0, dur:1.1, x:px, z:0, hit:new Set()});
+    Sound.whoosh(); Sound.boom(); if (boss) bossBleed(90*D);
+  }
+  const mo = lvl('moon');
+  if (mo && (boss || foesNear(m => Math.abs(m.x - px) < 0.4).length) && ready('moon', [0,3.5,3,2.6,2.2,1.8][mo], dt)){
+    const wide = 0.14 + mo*0.035;
+    fx.push({type:'moon', t:0, dur:0.3, x:px, wide});
+    for (const m of foesNear(m => Math.abs(m.x - px) < wide + 0.06)) hitMob(m, (14 + mo*5)*D, 'moon');
+    if (boss) bossBleed((12 + mo*5)*D);
+    Sound.whoosh();
+  }
+  const sp = lvl('spears');
+  if (sp){
+    R.cd.spin = (R.cd.spin || 0) + dt*(3.2 + sp*0.25);
+    if (run && ready('spears', 0.3, dt)) for (const m of foesNear(m => m.z < 3.6 && Math.abs(m.x - px) < 0.5 + sp*0.025)) hitMob(m, (4 + sp*3.2)*D, 'spears');
+  }
+  const go = lvl('gorgon');
+  if ((go || lvl('mirror')) && run){
+    const range = go ? [0,8,10,12,14,18][go] : 22;
+    if (foesNear(m => m.z < range && m.stone <= 0).length >= 2 && ready('gorgon', go ? [0,7,6.5,6,5,4][go] : 5, dt)) petrify_all(range, go ? [0,2,2.5,3,3.5,4][go] : 4);
+  }
+  const ow = lvl('owl');
+  if (ow && (some || boss) && ready('owl', [0,5,4.2,3.5,3,2.4][ow], dt)){
+    const rank = m => m.kind === 'brute' ? 0 : m.kind === 'archer' ? 1 : m.kind === 'flyer' ? 2 : 3;
+    const m = foesNear().sort((a,b) => rank(a) - rank(b) || a.z - b.z)[0];
+    if (boss){ const b = bossBox(); fx.push({type:'owl', t:0, dur:0.45, x:b.x, y:b.y - b.u*0.8}); bossBleed((16 + ow*10)*D); Sound.screech(); }
+    else if (m){ const q = screenOf(m); fx.push({type:'owl', t:0, dur:0.45, x:q.x, y:q.y}); hitMob(m, (25 + ow*15)*D, 'owl'); Sound.screech(); }
+  }
+  const ch = lvl('charm');
+  if (ch && run && foesNear(m => m.z > 3 && m.z < 20 && (m.kind === 'grunt' || m.kind === 'brute')).length && ready('charm', [0,9,7.5,6.5,5.5,4.5][ch], dt)){
+    const list = foesNear(m => m.z > 3 && m.z < 20 && (m.kind === 'grunt' || m.kind === 'brute')).sort((a,b) => b.hp - a.hp);
+    for (const m of list.slice(0, ch > 3 ? 2 : 1)){ m.charm = 4; m.shield = false; m.stone = 0; }
+  }
+}
+function wave(power){
+  fx.push({type:'wave', t:0, dur:0.9, z:0, power, hit:new Set()});
+  if (state === 'battle') bossBleed(power*1.2);
+  Sound.whoosh(); Sound.farThunder();
+}
+function twist(x, v, power){
+  fx.push({type:'twister', t:0, dur:3, x, vx:v*0.45, z:1.5, power, tick:0});
+  if (state === 'battle') bossBleed(power*0.8);
+  Sound.whoosh();
+}
+function updateFx(dt){
+  for (const e of fx){
+    e.t += dt;
+    if (e.type === 'wave'){
+      e.z = e.t/e.dur*30;
+      for (const m of foesNear(m => m.z <= e.z && !e.hit.has(m))){ e.hit.add(m); if (m.kind !== 'brute') m.z += 3; hitMob(m, e.power, 'tide'); }
+    } else if (e.type === 'chariot'){
+      e.z = e.t/e.dur*32;
+      for (const m of foesNear(m => m.z <= e.z && Math.abs(m.x - e.x) < 0.55 && !e.hit.has(m))){ e.hit.add(m); hitMob(m, 90*dmgMul(), 'smite'); }
+    } else if (e.type === 'twister'){
+      e.z += 7*dt; e.x += e.vx*dt;
+      if (Math.abs(e.x) > 0.75){ e.vx *= -1; e.x = clamp(e.x, -0.75, 0.75); }
+      if ((e.tick -= dt) <= 0){
+        e.tick = 0.3;
+        for (const m of foesNear(m => Math.abs(m.x - e.x) < 0.28 && Math.abs(m.z - e.z) < 2.6)) hitMob(m, e.power*0.55, 'twister');
+      }
+    }
+  }
+  fx = fx.filter(e => e.t < e.dur);
+  mobs = mobs.filter(m => !m.dead);
+}
+
+/* ---------- picking a boon ---------- */
+function offers(){
+  const pool = [];
+  for (const id in BOONS){
+    const b = BOONS[id], l = lvl(id);
+    if (b.evo) continue;
+    if (id === 'tide' || id === 'twister'){ if (lvl('tempest')) continue; }
+    if ((id === 'fork' && lvl('skysplitter')) || (id === 'arrows' && lvl('chariot')) || (id === 'gorgon' && lvl('mirror'))) continue;
+    if (l >= MAX_LEVEL) continue;
+    if (!l && slotsUsed(!!b.atk) >= (b.atk ? SLOTS.atk : SLOTS.bless)) continue;
+    pool.push({id, w: Math.random()*(l ? 1.6 : 1)});
+  }
+  const list = pool.sort((a,b) => b.w - a.w).slice(0, 3).map(o => o.id);
+  while (list.length < 3) list.push('nectar');
+  // the very first pick always includes something that attacks
+  if (!Object.keys(R.boons).length && !list.some(id => BOONS[id] && BOONS[id].atk)) list[0] = ['fork','tide','moon','spears','owl'][Math.floor(Math.random()*5)];
+  return list;
+}
+const safeToPick = () => state === 'run' && !tide && !flight && !cine && !piece('bridge') && !piece('wall') && !trial() && !miniNow() && !darts.length;
+function openPick(){
+  const o = R.owed.shift(), list = offers();
+  if (!o.gold && list.every(id => id === 'nectar')){ heal(4); return; }      // everything is maxed: no need to stop
+  overlay = {type:'pick', gold:o.gold, list, at:performance.now(), down:null};
+  dragId = null; dragX = null; hint = null; flick = []; shake = 0;
+  Sound.upgrade();
+}
+function choose(i){
+  if (!overlay || overlay.type !== 'pick') return;
+  const id = overlay.list[i];
+  if (!id) return;
+  if (id === 'nectar') heal(25);
+  else R.boons[id] = Math.min(MAX_LEVEL, lvl(id) + (overlay.gold ? 2 : 1));
+  if (id === 'aegis') R.aegisT = 0;
+  overlay = null; Sound.good();
+  const p = proj(px, 0);
+  emit(p.x, p.y - zeusSize()*0.7, 50, {area:34, spread:300, up:380, life:.9, size:5, colors:['#ffd23f','#fff','#9fe4ff'], shape:'spark', floor:p.y});
+}
+function evolve(){                              // a maxed boon and its partner fuse when a boss falls
+  const made = [];
+  for (const e of EVOLUTIONS){
+    if (lvl(e.from) >= MAX_LEVEL && lvl(e.with) && !lvl(e.to)){
+      delete R.boons[e.from];
+      if (e.merge) delete R.boons[e.with];
+      R.boons[e.to] = 1; made.push(BOONS[e.to].name);
+    }
+  }
+  return made;
+}
+const cardBox = i => { const w = Math.min(W - 24, 370), h = Math.min(108, H*0.17); return {x:(W - w)/2, y:H*0.19 + i*(h + 10), w, h}; };
+const cardAt = (x, y) => [0,1,2].find(i => { const c = cardBox(i); return x >= c.x && x <= c.x + c.w && y >= c.y && y <= c.y + c.h; });
+function text(t, x, y, size, fill, align){
+  g.font = `900 ${size}px Georgia,"Times New Roman",serif`;
+  g.textAlign = align || 'left'; g.textBaseline = 'middle'; g.fillStyle = fill || '#fff'; g.fillText(t, x, y);
+}
+function wrap(t, x, y, width, size, fill){
+  g.font = `900 ${size}px Georgia,"Times New Roman",serif`;
+  let row = '', n = 0;
+  for (const word of t.split(' ')){
+    if (row && g.measureText(row + ' ' + word).width > width){ text(row, x, y + n*size*1.2, size, fill); row = word; n++; }
+    else row = row ? row + ' ' + word : word;
+  }
+  text(row, x, y + n*size*1.2, size, fill);
+}
+function drawPick(){
+  g.fillStyle = 'rgba(8,10,30,.82)'; g.fillRect(0, 0, W, H);
+  const gold = overlay.gold;
+  label(gold ? 'GOLDEN BOON' : 'CHOOSE A BOON', W/2, H*0.12, Math.min(30, W/13), '#ffd23f');
+  label(gold ? 'A boss reward: worth two levels' : 'Time stands still', W/2, H*0.12 + 28, 14, '#bfefff');
+  const wait = performance.now() - overlay.at < 450;
+  overlay.list.forEach((id, i) => {
+    const c = cardBox(i), nectar = id === 'nectar';
+    const b = nectar ? {name:'Nectar', god:'Hebe', icon:'🏺', text:() => 'Restore 25 health'} : BOONS[id];
+    const have = nectar ? 0 : lvl(id), next = Math.min(MAX_LEVEL, have + (gold ? 2 : 1));
+    g.globalAlpha = wait ? 0.55 : 1;
+    g.fillStyle = overlay.down === i ? '#3a4a86' : gold ? '#3a2d12' : '#1b2450'; g.fillRect(c.x, c.y, c.w, c.h);
+    g.strokeStyle = gold ? '#ffd23f' : b.atk ? '#9fe4ff' : '#e8c15a'; g.lineWidth = 3; g.strokeRect(c.x, c.y, c.w, c.h);
+    text(b.icon, c.x + 32, c.y + c.h/2, 32, '#fff', 'center');
+    const tx0 = c.x + 62;
+    text(b.name, tx0, c.y + 19, 18, '#ffd23f');
+    if (!nectar){
+      text(have ? 'LEVEL ' + have + ' → ' + next : 'NEW ' + (b.atk ? 'ATTACK' : 'BLESSING'), c.x + c.w - 10, c.y + c.h - 13, 11, have ? '#8dff8a' : '#9fe4ff', 'right');
+      for (let k = 0; k < MAX_LEVEL; k++) circle(tx0 + 5 + k*13, c.y + c.h - 13, 4.5, k < have ? '#ffd23f' : k < next ? '#8dff8a' : 'rgba(255,255,255,.2)');
+    }
+    wrap(b.text(next || 1), tx0, c.y + 44, c.w - 72, 13, '#fff');
+    g.globalAlpha = 1;
+  });
+  const y = cardBox(2).y + cardBox(2).h + 30;
+  label('Yours: ' + (Object.keys(R.boons).map(id => BOONS[id].icon + R.boons[id]).join('  ') || 'none yet'), W/2, y, 15);
+  const room = (n, word) => n ? `${n} new ${word}${n > 1 ? 's' : ''}` : `no new ${word}s`;
+  label(`Room for ${room(SLOTS.atk - slotsUsed(true), 'attack')}, ${room(SLOTS.bless - slotsUsed(false), 'blessing')}`, W/2, y + 24, 12, '#bfefff');
+}
+
+/* ---------- pause ---------- */
+const pauseButtonAt = () => ({x: W - 66, y: 24});
+const canPause = () => !cine && !tide && (state === 'run' || state === 'battle');
+function pause(){
+  if (!canPause() || overlay) return;
+  overlay = {type:'pause', at:performance.now()};
+  dragId = null; dragX = null; shake = 0;
+}
+const quitBox = () => ({x:W/2 - 90, y:H - 84, w:180, h:44});
+function drawPause(){
+  g.fillStyle = 'rgba(8,10,30,.86)'; g.fillRect(0, 0, W, H);
+  label('PAUSED', W/2, H*0.12, 34, '#ffd23f');
+  const ids = Object.keys(R.boons);
+  ids.forEach((id, i) => {
+    const b = BOONS[id], y = H*0.2 + i*46;
+    text(b.icon, 30, y, 22, '#fff', 'center');
+    text(b.name + (b.evo ? '' : '  ' + R.boons[id] + '/' + MAX_LEVEL), 52, y - 8, 15, '#ffd23f');
+    text(b.text(R.boons[id]), 52, y + 10, 12, '#fff');
+  });
+  if (!ids.length) label('No boons yet: collect essence', W/2, H*0.25, 15);
+  label('Tap to resume', W/2, H - 130, 22, '#8dff8a');
+  const q = quitBox();
+  g.strokeStyle = '#ff8a8a'; g.lineWidth = 2; g.strokeRect(q.x, q.y, q.w, q.h);
+  label('End this run', W/2, q.y + q.h/2, 16, '#ff8a8a');
+}
+function overlayDown(e){
+  const x = e.clientX, y = e.clientY;
+  if (overlay.type === 'pause'){
+    if (performance.now() - overlay.at < 250) return;
+    const q = quitBox();
+    if (x >= q.x && x <= q.x + q.w && y >= q.y && y <= q.y + q.h){ overlay = null; R.deathBy = 'You ended the run'; endRun(); }
+    else overlay = null;
+    return;
+  }
+  if (performance.now() - overlay.at < 450) return;          // a finger still busy steering shouldn't choose
+  const i = cardAt(x, y);
+  if (i !== undefined){ overlay.down = i; overlay.id = e.pointerId; }
+}
+function overlayUp(e){
+  if (!overlay || overlay.type !== 'pick' || overlay.down === null || e.pointerId !== overlay.id) return;
+  const i = cardAt(e.clientX, e.clientY);
+  if (e.type === 'pointerup' && i === overlay.down) choose(i);
+  else overlay.down = null;
+}
+document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
+
+/* ---------- the director: waves, set pieces, bosses ---------- */
+function planRegion(){
+  const hard = level - 1;
+  const mix = a => a.map(v => [Math.random(), v]).sort((p,q) => p[0] - q[0]).map(p => p[1]);
+  const kinds = mix(['talos','birds','idols','boulder']);
+  const fight = n => ({type:'fight', dur: Math.max(12, n - hard*1.5)});
+  const plan = [fight(26), {type:'rocks'}, fight(22), {type:'bridge'}, fight(20), {type:'pack'}, fight(20), {type:'wall'},
+                fight(18), {type:'trial', kind:kinds[0]}, fight(16), {type:'horde'}, fight(18)];
+  if (hard >= 1) plan.splice(4, 0, {type:'trial', kind:kinds[1]});
+  if (hard >= 2) plan.splice(9, 0, {type:'trial', kind:kinds[2]}, fight(12), {type:'bridge'});
+  plan.push({type:'boss'});
+  return plan;
+}
+function beginPhase(p){
+  const v = runSpeed(level), P = R.phase = {...p, t:0, item:null};
+  if (p.type === 'fight' || p.type === 'rocks') return;
+  harpies = [];
+  for (const m of mobs) if (m.z > 6) m.dead = true;
+  mobs = mobs.filter(m => !m.dead); darts = [];
+  const add = it => { lv.items.push(it); P.item = it; };
+  if (p.type === 'bridge') add({z: dist + v*2.6, lane:0, op:'bridge'});
+  if (p.type === 'wall'){
+    const at = level < 2 ? [3.3, 2.45, 1.6] : [4.0, 3.2, 2.4, 1.6];
+    add({z: dist + v*4.7, lane:0, op:'wall', volleys: at.map(t => ({at:t}))});
+  }
+  if (p.type === 'trial'){ const T = trialTime(p.kind, level*2 - 1)*(1 + 0.06*lvl('sandals')); add({z: dist + v*(T + 0.3), lane:0, op:'trial', kind:p.kind, T}); }
+  if (p.type === 'pack') add({z: dist + v*3, lane:0, op:'mini', v:0, dir: Math.random() < 0.5 ? -1 : 1});
+  if (p.type === 'horde') add({z: dist + 34, lane:0, op:'horde', v:count});
+  if (p.type === 'boss'){
+    lv.bossZ = dist + 52; mobs = [];
+    banner = {text:bossName().toUpperCase() + ' AWAITS', sub:'', t:2.4}; Sound.roar(); Sound.farThunder();
+  }
+}
+function addRock(){
+  const x = clamp(Math.random() < 0.65 ? px : rand(-0.7, 0.7), -0.7, 0.7);
+  lv.items.push({z: dist + 25, lane: x > 0 ? 1 : 0, x, op:'rock', v:0});
+}
+function director(dt){
+  if (!R.plan){ R.plan = planRegion(); R.step = 0; R.calm = 0; R.phase = null; }
+  if (!R.phase){ beginPhase(R.plan[R.step]); }
+  const P = R.phase;
+  P.t += dt;
+  const quiet = P.type !== 'fight' && P.type !== 'rocks';
+  if (P.type === 'fight'){
+    if (P.t < P.dur){
+      if ((R.spawnT -= dt) <= 0 && mobs.length < 34){
+        spawnGroup();
+        R.spawnT = Math.max(0.9, 2.7 - R.total/170 - 0.22*(level - 1))*rand(0.85, 1.15);
+      }
+      if (level > 1 || R.step > 1) if ((R.rockT -= dt) <= 0){ addRock(); R.rockT = rand(7, 13) - Math.min(4, level - 1); }
+    } else if (P.t > P.dur + 3.2 || !mobs.length) nextPhase();
+  } else if (P.type === 'rocks'){
+    if (P.t >= (P.next || 0.2) && P.t < 6){ addRock(); P.next = P.t + Math.max(0.55, 0.95 - 0.1*level); if (Math.random() < 0.5) dropEssence(rand(-.7,.7), 22, 1); }
+    if (P.t > 8) nextPhase();
+  } else if (P.type !== 'boss'){
+    const it = P.item, past = P.type === 'bridge' ? runSpeed(level)*GAP_TIME + 8 : 6;
+    if (it.done && !flight && !tide && dist > it.z + (P.type === 'trial' || P.type === 'horde' || P.type === 'pack' ? -999 : past)){
+      P.after = (P.after || 0) + dt;
+      if (P.after > 1.2) nextPhase();
+    }
+  }
+  // rescues: the gods' favour, spent as SMITE
+  if (!quiet && (R.harpyT -= dt) <= 0){ spawnHarpy(); R.harpyT = rand(22, 30); }
+}
+function nextPhase(){ R.step = Math.min(R.step + 1, R.plan.length - 1); R.phase = null; }
+function continueRun(){                          // past the boss, on into the next land
+  const made = evolve();
+  level++; R.bosses++;
+  B = null; state = 'run'; shots = []; mobs = []; darts = []; fx = []; orbs = []; harpies = [];
+  lv.items = []; lv.bossZ = Infinity; R.plan = null; R.phase = null; R.spawnT = 2.5; R.t = 0;
+  parts = []; bodies = []; celebrated = false;
+  heal(30);
+  R.owed.unshift({gold:true});
+  banner = {text:REGIONS[region()], sub: made.length ? 'EVOLVED: ' + made.join(', ') + '!' : '+30 health', t:3.5};
+  Sound.victory();
+}
+function updateRun(dt){
+  R.t += dt; R.total += dt;
+  dist += runSpeed(level)*dt;
+  director(dt);
+  for (const it of lv.items){
+    const z = it.z - dist;
+    if (it.op === 'rock'){
+      if (!it.landed && !it.used && z <= 8){
+        it.landed = true;
+        const p = proj(it.x, 8);
+        emit(p.x, p.y, 24, {spread:200, up:220, life:.7, size:6, colors:['#b3a89c','#d8cfc0','#8b8178'], floor:p.y});
+        shake = Math.max(shake, 5); Sound.crumble();
+      }
+      if (!it.done && z <= 0.3){
+        it.done = true;
+        if (Math.abs(px - it.x) < 0.3){ it.used = true; Sound.crumble(); damage(14, 'A falling boulder'); if (state !== 'run') return; }
+      }
+    } else if (it.op === 'horde'){
+      if (!it.done && z <= 6){ it.done = it.used = true; mobs = []; darts = []; orbs = []; startStorm(it); return; }
+    } else if (it.op === 'mini'){
+      if (!it.done && !it.used && z <= MINI_REACH){ it.done = true; miniHit(it); if (state !== 'run') return; }
+    }
+  }
+  updatePieces(dt);
+  if (state !== 'run' || tide) return;
+  updateTrials(dt);
+  if (state !== 'run') return;
+  updateMobs(dt);
+  if (state !== 'run') return;
+  updateOrbs(dt);
+  if (hint && (hint.t -= dt) <= 0) hint = null;
+  if (lv.items.length > 12) lv.items = lv.items.filter(it => it.z > dist - 40 || !it.done);
+  if (dist >= lv.bossZ - 14){ startFight(); return; }
+  if (R.owed.length && safeToPick()) openPick();
+}
+
+/* ---------- drawing the run ---------- */
+function statue(x, y, u){
+  poly([x-u*.3,y, x-u*.34,y-u*.68, x-u*.12,y-u*.82, x+u*.14,y-u*.82, x+u*.34,y-u*.66, x+u*.3,y], '#8f8b83');
+  circle(x, y - u*.95, u*.22, '#a8a49c');
+  line([x-u*.1,y-u*.7, x+u*.06,y-u*.45, x-u*.05,y-u*.2], '#5f5b54', Math.max(1, u*.03));
+}
+function drawMob(m){
+  const p = proj(m.x, m.z), u = halfW()*MOB[m.kind].size*p.s;
+  if (p.s <= 0) return;
+  const bob = Math.abs(Math.sin(m.t*(m.kind === 'swarm' ? 13 : 9)))*u*0.12, x = p.x + (m.flinch > 0 ? rand(-2,2) : 0), y = p.y - (m.stone > 0 ? 0 : bob);
+  if (m.stone > 0) statue(x, y, u*(m.kind === 'swarm' ? 1.3 : 1));
+  else if (m.kind === 'grunt') monster(m.face, x, y, u);
+  else if (m.kind === 'brute'){
+    monster('Minotaur', x, y, u);
+    if (m.shield){
+      const sy = y - u*0.5, r = u*0.52;
+      circle(x, sy, r, '#c99316'); circle(x, sy, r*0.78, m.clink > 0 ? '#fff2b0' : '#8a5a24'); circle(x, sy, r*0.24, '#ffe14a');
+      for (let i = 0; i < 8; i++) circle(x + Math.cos(i*.785)*r*.89, sy + Math.sin(i*.785)*r*.89, r*.06, '#ffe9a0');
+      if (m.z < 24){
+        const a = 6 + Math.sin(clock*12)*4;
+        line([x - r - 14 - a, sy, x - r - 2 - a, sy - 10], '#fff', 4); line([x - r - 14 - a, sy, x - r - 2 - a, sy + 10], '#fff', 4);
+        line([x + r + 14 + a, sy, x + r + 2 + a, sy - 10], '#fff', 4); line([x + r + 14 + a, sy, x + r + 2 + a, sy + 10], '#fff', 4);
+        label('FLICK!', x, y - u*1.55 - 8, 17, '#ffe14a');
+      }
+    }
+  } else if (m.kind === 'swarm'){
+    const flap = Math.sin(m.t*22)*u*0.5, cy = y - u*1.1;
+    for (const s of [-1,1]) poly([x, cy, x + s*u*1.15, cy - u*.4 - flap, x + s*u*.75, cy + u*.1 - flap*.4, x + s*u*.4, cy + u*.25], '#4a2a5a');
+    circle(x, cy, u*.36, '#6a3a7a'); circle(x - u*.13, cy - u*.05, u*.09, '#ff3b1f'); circle(x + u*.13, cy - u*.05, u*.09, '#ff3b1f');
+  } else if (m.kind === 'archer'){
+    g.fillStyle = 'rgba(0,0,0,.2)'; g.beginPath(); g.ellipse(x, y, u*.4, u*.1, 0, 0, 7); g.fill();
+    line([x - u*.15, y, x, y - u*.4, x + u*.15, y], '#e8e4d4', u*.1);
+    line([x, y - u*.4, x, y - u*.85], '#e8e4d4', u*.1);
+    for (const k of [.55,.68,.8]) line([x - u*.2, y - u*k, x + u*.2, y - u*k], '#e8e4d4', u*.06);
+    circle(x, y - u*1.02, u*.2, '#f2eee0'); circle(x - u*.08, y - u*1.04, u*.055, '#e0201a'); circle(x + u*.08, y - u*1.04, u*.055, '#e0201a');
+    g.strokeStyle = '#7a4a1f'; g.lineWidth = Math.max(2, u*.09); g.beginPath(); g.arc(x - u*.18, y - u*.68, u*.55, -1.2, 1.2); g.stroke();
+    if (m.charge > 0 && m.shots > 0){
+      const hot = m.charge > 0.65, cy = y - u*0.65;
+      g.strokeStyle = hot ? '#ff5a5a' : '#ffd23f'; g.lineWidth = 4;
+      g.beginPath(); g.arc(x, cy, Math.max(22, u*0.85), -Math.PI/2, -Math.PI/2 + Math.PI*2*Math.min(1, m.charge)); g.stroke();
+      label('TAP!', x, y - u*1.5 - 14, 17, hot ? '#ff8a8a' : '#ffd23f');
+    }
+  } else {
+    const q = screenOf(m);
+    harpyShape(q.x, q.y + q.u*0.55, Math.max(26, q.u*1.2), '#c33a4a', '#6a1a2a');
+    if (!m.dive) label('TAP!', q.x, q.y - Math.max(26, q.u*1.2)*0.9 - 6, 14, '#ffd23f');
+  }
+  if (m.charm > 0) label('💗', x, y - u*1.45, 16);
+  if (m.kind === 'brute' && m.hp < m.max){ g.fillStyle = 'rgba(0,0,0,.55)'; g.fillRect(x - u*.4, y - u*1.4, u*.8, 5); g.fillStyle = '#ff5a5a'; g.fillRect(x - u*.4, y - u*1.4, u*.8*m.hp/m.max, 5); }
+}
+function drawGroundMarks(){                       // dive marks and where arrows will land
+  for (const m of mobs) if (m.kind === 'flyer' && m.dive){
+    const p = proj(m.dive.x, 0.4), k = 0.5 + 0.5*Math.sin(clock*24);
+    oval(p.x, p.y, halfW()*0.28, halfW()*0.08, `rgba(230,30,40,${0.4 + k*0.35})`);
+    label('MOVE!', p.x, p.y + 4, 16, '#fff');
+  }
+  for (const a of darts){
+    const p = proj(a.x, 0.4);
+    oval(p.x, p.y, halfW()*0.18, halfW()*0.055, 'rgba(230,30,40,.55)');
+  }
+}
+function drawDarts(){
+  for (const a of darts){
+    const k = Math.min(1, a.t/a.dur), at = k => { const x = a.from + (a.x - a.from)*k, z = a.z0*(1 - k), p = proj(x, z); return {x:p.x, y:p.y - halfW()*0.3*p.s - Math.sin(k*Math.PI)*H*0.07}; };
+    const p1 = at(k), p0 = at(Math.max(0, k - 0.12));
+    line([p0.x, p0.y, p1.x, p1.y], '#3a2416', 5); circle(p1.x, p1.y, 5, '#ff7a6a');
+  }
+}
+function drawOrb(o){
+  const p = proj(o.x, o.z), r = Math.max(3.5, halfW()*(o.v >= 3 ? 0.085 : 0.052)*p.s), y = p.y - r*1.6 - Math.sin(o.t*5)*r*0.5;
+  circle(p.x, y, r*1.9, 'rgba(90,255,200,.22)');
+  poly([p.x, y - r*1.3, p.x + r, y, p.x, y + r*1.3, p.x - r, y], o.v >= 3 ? '#ffe14a' : '#5dffc8');
+  circle(p.x - r*.2, y - r*.3, r*.3, '#fff');
+}
+function drawAim(){
+  if (state !== 'run' || tide || !mobs.length) return;
+  const w = AIM*(lvl('skysplitter') ? 1.8 : 1);
+  quad(px - w, px + w, 0, BOLT_RANGE, 'rgba(150,225,255,.13)');
+  for (const s of [-1,1]){ const a = proj(px + s*w, 0), b = proj(px + s*w, BOLT_RANGE); line([a.x, a.y, b.x, b.y], 'rgba(170,235,255,.35)', 1.5); }
+}
+function fireUp(x, y, len, wid, seed){            // flames that climb
+  g.save(); g.translate(x, y); g.scale(1, -1); flame(0, 0, len, wid, seed); g.restore();
+}
+function drawFxItem(e){
+  const k = e.t/e.dur;
+  if (e.type === 'wave'){
+    const pts = [], top = [];
+    for (let i = 0; i <= 12; i++){
+      const p = proj(-1.05 + i*0.175, e.z), h = halfW()*(0.28 + Math.sin(i*1.9 + clock*14)*0.06)*p.s;
+      pts.push(p.x, p.y); top.push(p.x, p.y - h);
+    }
+    const back = [];
+    for (let i = top.length - 2; i >= 0; i -= 2) back.push(top[i], top[i+1]);
+    g.globalAlpha = clamp((1 - k)*2.5, 0, 0.85);
+    poly(pts.concat(back), '#2a9ad0'); line(top, '#e8fbff', 5);
+    g.globalAlpha = 1;
+  } else if (e.type === 'boom'){
+    const p = proj(e.x, e.z), r = halfW()*e.rad*p.s*(0.4 + k);
+    circle(p.x, p.y - r*0.4, r, `rgba(255,140,40,${0.7*(1 - k)})`); circle(p.x, p.y - r*0.4, r*0.5, `rgba(255,240,150,${0.9*(1 - k)})`);
+  } else if (e.type === 'twister'){
+    const p = proj(e.x, e.z), u = halfW()*0.4*p.s;
+    for (let i = 0; i < 7; i++){
+      g.strokeStyle = `rgba(225,240,255,${0.85 - i*0.06})`; g.lineWidth = Math.max(1.5, u*0.07);
+      g.beginPath(); g.ellipse(p.x + Math.sin(clock*12 + i)*u*0.12, p.y - i*u*0.2, u*(0.14 + i*0.07), u*(0.05 + i*0.012), 0, clock*18 + i, clock*18 + i + 4.6); g.stroke();
+    }
+  } else if (e.type === 'chariot'){
+    const p = proj(e.x, e.z), u = halfW()*0.6*p.s;
+    circle(p.x, p.y - u*0.5, u*0.85, 'rgba(255,170,40,.45)');
+    for (const s of [-1,1]){ circle(p.x + s*u*0.45, p.y - u*0.2, u*0.24, '#c99316'); circle(p.x + s*u*0.45, p.y - u*0.2, u*0.1, '#ff7a1f'); }
+    poly([p.x - u*.45, p.y - u*.25, p.x - u*.3, p.y - u*.8, p.x + u*.3, p.y - u*.8, p.x + u*.45, p.y - u*.25], '#ffd23f');
+    for (let i = 0; i < 6; i++) fireUp(p.x + (i - 2.5)*u*0.16, p.y, u*(0.45 + 0.2*Math.sin(clock*30 + i)), u*0.2, i*7);
+  }
+}
+function drawFxOver(){
+  const hand = handPos();
+  for (const e of fx){
+    const k = e.t/e.dur;
+    if (e.type === 'sunarrow'){
+      const sx = W*0.5 + (e.x - W/2)*0.2, sy = -20, x = sx + (e.x - sx)*Math.min(1, k*1.6), y = sy + (e.y - sy)*Math.min(1, k*1.6);
+      line([x - (e.x - sx)*0.14, y - (e.y - sy)*0.14, x, y], '#ffd23f', 5); circle(x, y, 7, '#fff2b0');
+    } else if (e.type === 'moon'){
+      for (let i = -1; i <= 1; i++){
+        const a = proj(e.x + i*e.wide*0.8, k*18), b = proj(e.x + i*e.wide*0.8, k*18 + 8);
+        line([a.x, a.y - 30*a.s, b.x, b.y - 30*b.s], '#dfe8ff', 5*Math.max(0.4, a.s)); circle(b.x, b.y - 30*b.s, 5*Math.max(0.4, b.s), '#fff');
+      }
+    } else if (e.type === 'owl'){
+      const t = Math.min(1, k*1.5), x = hand.x + (e.x - hand.x)*t, y = hand.y + (e.y - hand.y)*t - Math.sin(t*Math.PI)*90, flap = Math.sin(clock*30)*12;
+      for (const s of [-1,1]) poly([x, y, x + s*34, y - 8 - flap, x + s*22, y + 8 - flap*0.4, x + s*8, y + 10], '#c9b48a');
+      circle(x, y, 11, '#e8d8b0'); circle(x - 4, y - 2, 3.5, '#ffb400'); circle(x + 4, y - 2, 3.5, '#ffb400');
+    } else if (e.type === 'gaze'){
+      g.fillStyle = `rgba(140,255,110,${0.28*(1 - k)})`; g.fillRect(0, 0, W, H);
+      const p = proj(px, k*e.range);
+      g.strokeStyle = `rgba(190,255,150,${1 - k})`; g.lineWidth = 5; g.beginPath(); g.ellipse(p.x, p.y, halfW()*1.1*p.s, halfW()*0.22*p.s, 0, 0, 7); g.stroke();
+    }
+  }
+}
+function drawBoonAura(){                          // spears, shield and sandals travel with Zeus
+  if (!R || state === 'ready' || state === 'lost' || tide) return;
+  const p = proj(px, zeusZ), u = zeusSize(), sp = lvl('spears');
+  if (sp) for (let i = 0; i < sp + 1; i++){
+    const a = (R.cd.spin || 0) + i*Math.PI*2/(sp + 1), x = p.x + Math.cos(a)*u*1.05, y = p.y - u*0.55 + Math.sin(a)*u*0.38;
+    const dx = Math.cos(a)*u*0.36, dy = Math.sin(a)*u*0.14;
+    line([x - dx, y - dy, x + dx, y + dy], '#8a5a24', 4);
+    poly([x + dx*1.5, y + dy*1.5, x + dx - dy*0.5, y + dy + dx*0.25, x + dx + dy*0.5, y + dy - dx*0.25], '#e8eef4');
+  }
+  if ((lvl('aegis')) && R.aegisT <= 0){
+    g.strokeStyle = `rgba(255,220,90,${0.6 + 0.3*Math.sin(clock*6)})`; g.lineWidth = 3;
+    g.beginPath(); g.ellipse(p.x, p.y - u*0.65, u*0.62, u*0.85, 0, 0, 7); g.stroke();
+  }
+}
+function drawHealthUnder(){                       // a bar at his feet, where the eyes are
+  if (state === 'ready') return;
+  const p = proj(px, zeusZ), w = zeusSize()*0.95, k = count/HPMAX;
+  g.fillStyle = 'rgba(0,0,0,.6)'; g.fillRect(p.x - w/2 - 2, p.y + 10, w + 4, 10);
+  g.fillStyle = k > 0.55 ? '#4ee05a' : k > 0.28 ? '#ffc01f' : '#ff3b3b'; g.fillRect(p.x - w/2, p.y + 12, w*k, 6);
+}
+function drawRunHud(){
+  // health and essence across the top
+  const x = 10, w = W - 98, k = count/HPMAX;
+  g.fillStyle = 'rgba(0,0,0,.55)'; g.fillRect(x, 10, w, 18);
+  g.fillStyle = k > 0.55 ? '#2faa45' : k > 0.28 ? '#d8901f' : (Math.sin(clock*9) > 0 ? '#ff3b3b' : '#b81a1a'); g.fillRect(x, 10, w*k, 18);
+  g.strokeStyle = '#e8c15a'; g.lineWidth = 2; g.strokeRect(x, 10, w, 18);
+  label('♥ ' + Math.ceil(count), x + w/2, 20, 13);
+  const need = essenceNeed(R.picks);
+  g.fillStyle = 'rgba(0,0,0,.55)'; g.fillRect(x, 31, w, 7);
+  g.fillStyle = '#5dffc8'; g.fillRect(x, 31, w*clamp(R.essence/need, 0, 1), 7);
+  const pb = pauseButtonAt();
+  if (canPause()){ circle(pb.x, pb.y, 17, 'rgba(0,0,0,.45)'); g.fillStyle = '#fff'; g.fillRect(pb.x - 6, pb.y - 7, 4, 14); g.fillRect(pb.x + 2, pb.y - 7, 4, 14); }
+  // boons along the bottom
+  const ids = Object.keys(R.boons).sort((a,b) => (BOONS[b].atk ? 1 : 0) - (BOONS[a].atk ? 1 : 0));
+  ids.forEach((id, i) => {
+    const bx = 26 + i*40, by = H - 28, evo = BOONS[id].evo;
+    circle(bx, by, 17, evo ? 'rgba(120,80,0,.85)' : 'rgba(10,14,40,.7)');
+    g.strokeStyle = evo ? '#ffd23f' : BOONS[id].atk ? '#9fe4ff' : '#e8c15a'; g.lineWidth = 2; g.beginPath(); g.arc(bx, by, 17, 0, 7); g.stroke();
+    label(BOONS[id].icon, bx, by, 16);
+    if (id === 'aegis' && R.aegisT > 0){ g.fillStyle = 'rgba(0,0,0,.65)'; g.beginPath(); g.moveTo(bx, by); g.arc(bx, by, 17, -Math.PI/2, -Math.PI/2 + Math.PI*2*R.aegisT/aegisCd()); g.fill(); }
+    if (!evo) label(String(R.boons[id]), bx + 13, by + 12, 12, '#ffd23f');
+  });
+}
+const clockText = s => Math.floor(s/60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
+function drawRegionBar(){                         // how close the next boss is
+  const y = 44;
+  label(REGIONS[region()] + '  •  ' + clockText(R.total), W/2, y + 14, 13, '#ffe98a');
+  const done = R.plan && R.plan.length > 1 ? clamp((R.step + (R.phase && R.phase.type === 'fight' ? clamp(R.phase.t/R.phase.dur, 0, 1) : 0))/(R.plan.length - 1), 0, 1) : 0;
+  g.fillStyle = 'rgba(0,0,0,.35)'; g.fillRect(W*0.22, y, W*0.56, 5);
+  g.fillStyle = '#ffd23f'; g.fillRect(W*0.22, y, W*0.56*done, 5);
+  label('💀', W*0.8, y + 3, 12);
+}
+function drawHint(){
+  if (!hint || state !== 'run' || piece('bridge') || piece('wall') || trial() || miniNow()) return;
+  g.globalAlpha = clamp(hint.t*2, 0, 1);
+  g.fillStyle = 'rgba(10,14,40,.7)'; g.fillRect(12, H*0.145, W - 24, 48);
+  label(hint.title, W/2, H*0.145 + 15, 18, '#ffd23f');
+  label(hint.sub, W/2, H*0.145 + 35, Math.min(13, W/29));
+  g.globalAlpha = 1;
+}
+
 /* ---------- update ---------- */
 function update(dt){
+  if (overlay) return;                                          // time stands still
   if (cine){ updateCine(dt); if (cine) dt *= cineScale(); }     // slow motion while the sky comes down
   if (flight){ flight.real += dt; if (flight.real > 0.08 && flight.real < 0.6) dt *= 0.4; }     // hang in the air a moment
   clock += dt;
@@ -1049,99 +1902,21 @@ function update(dt){
   updateEffects(dt);
   updateRescue(dt);
   updateSmite(dt);
-  if (state === 'storm'){ px += (tx - px)*Math.min(1, dt*22); updateStorm(dt); hurtT = Math.max(0, hurtT - dt); return; }
-  px += (tx - px) * Math.min(1, dt*14);
+  if (state === 'storm'){ R.total += dt; px += (tx - px)*Math.min(1, dt*22); updateStorm(dt); hurtT = Math.max(0, hurtT - dt); return; }
+  if (held.left !== held.right && state !== 'lost') tx = clamp(tx + (held.right ? 1 : -1)*dt*2.1, -0.82, 0.82);
+  px += (tx - px) * Math.min(1, dt*(13 + 3*lvl('sandals')));
   for (const p of pops) p.t += dt;
   pops = pops.filter(p => p.t < 0.8);
-
   for (const b of shots) b.t += dt / b.life;
   shots = shots.filter(b => b.t < 1);
-  if ((state === 'run' || state === 'battle') && !cine) shoot(dt);
-
-  if (state === 'run'){
-    const speed = runSpeed(level);
-    dist += speed * dt;
-    const lane = px < 0 ? 0 : 1;
-    for (const it of lv.items){
-      if (it.op === 'rock' && !it.landed && !it.used && it.z - dist <= 8){
-        it.landed = true;
-        const p = proj(it.lane ? 0.5 : -0.5, 8);
-        emit(p.x, p.y, 24, {spread:200, up:220, life:.7, size:6, colors:['#b3a89c','#d8cfc0','#8b8178'], floor:p.y});
-        shake = Math.max(shake, 5);
-        Sound.crumble();
-      }
-      if (it.op === 'horde' && !it.done && it.z - dist <= 6){ it.done = it.used = true; startStorm(it); return; }
-      if (it.op === 'bridge' || it.op === 'wall') continue;
-      if (it.op === 'mini'){
-        if (!it.done && !it.used && it.z - dist <= MINI_REACH){ it.done = true; miniHit(it); if (state === 'lost') return; }
-        continue;
-      }
-      if (it.done || it.z > dist) continue;
-      it.done = true;
-      if (it.lane !== lane) continue;
-      it.used = true;
-      hitEffects(it);
-      if (it.op === 'faith') Sound.upgrade();
-      else if (it.op === 'enemy'){ Sound.hurt(); Sound.monsterDie(); }
-      else if (it.op === 'rock'){ Sound.crumble(); Sound.hurt(); }
-      else if (it.op === '+' && it.v === 1) Sound.tick();
-      else if (it.op === '+' || it.op === '×') Sound.good();
-      else Sound.bad();
-      if (it.op === 'faith'){
-        addFaith(2);
-        pops.push({text:'+2 faith', good:true, t:0});
-        continue;
-      }
-      const before = count;
-      count = apply(count, it);
-      const d = count - before;
-      pops.push({text: (d >= 0 ? '+' : '') + d, good: d >= 0, t:0});
-      if (count <= 0){ state = 'lost'; endedAt = clock; Sound.defeat(); return; }
-    }
-    updatePieces(dt);
-    if (state !== 'run') return;
-    if (dist >= lv.bossZ - 14) startFight();
-  } else if (state === 'battle') updateFight(dt);
   hurtT = Math.max(0, hurtT - dt);
-}
-
-function shoot(dt){
-  // nearest red crowd ahead in our lane, otherwise the final army
-  const lane = px < 0 ? 0 : 1;
-  let target = null, tz = 0, tx2 = px;
-  if (state === 'run'){
-    for (const it of lv.items){
-      const z = it.z - dist;
-      if (it.op === 'enemy' && !it.done && !it.used && it.lane === lane && z > 0 && z < RANGE){
-        target = it; tz = z; tx2 = lane ? 0.5 : -0.5; break;
-      }
-    }
+  if (tide){ updateTide(dt); if (tide && tide.moved) dist += runSpeed(level)*dt; return; }
+  if (state === 'run' || state === 'battle'){
+    if (!cine){ shoot(dt); if (state === 'run' || state === 'battle') updateBoons(dt); }
+    updateFx(dt);
   }
-  const onBoss = state === 'battle' && B.mode !== 'intro' && foe > 0;
-  if (onBoss){ tz = B.z; tx2 = B.x; }
-
-  fireAcc = Math.min(1, fireAcc + dt * 5);
-  if (fireAcc >= 1 && (target || onBoss)){
-    fireAcc = 0;
-    shots.push({t:0, x1: tx2 + (Math.random() - 0.5)*0.2, z1: tz, life: 0.11,
-                seed: Math.floor(Math.random()*1e9)});
-    Sound.zap(0);
-    const q = proj(tx2, tz), hy = q.y - halfW()*0.22*q.s;
-    emit(q.x, hy, 8, {spread:170, up:230, life:.55, size:3.5, colors:ELECTRIC, shape:'spark', floor:q.y});
-  }
-  if (!target && !onBoss) return;
-  dmg += dps(count) * dt;
-  const hit = Math.floor(dmg);
-  if (!hit) return;
-  dmg -= hit;
-  if (target){
-    target.v -= hit;
-    if (target.v <= 0){ target.used = true; killEffects(target, tx2, tz); Sound.monsterDie(); }
-  } else {
-    foe = Math.max(0, foe - hit);
-    B.flinch = 0.06;
-    if (foe === 0) bossDown();
-  }
+  if (state === 'run') updateRun(dt);
+  else if (state === 'battle'){ R.total += dt; updateFight(dt); }
 }
 
 /* ---------- mini hordes: swipe at the right moment to blast them off the bridge ---------- */
@@ -1153,11 +1928,12 @@ function miniNow(){
   if (state !== 'run') return null;
   return lv.items.find(it => it.op === 'mini' && !it.done && !it.used && miniEta(it) <= MINI_ARM) || null;
 }
-const miniReady = () => { const m = miniNow(); return m && !m.tried && miniEta(m) <= MINI_IN ? m : null; };
+const miniIn = () => MINI_IN + 0.03*lvl('sandals');
+const miniReady = () => { const m = miniNow(); return m && !m.tried && miniEta(m) <= miniIn() ? m : null; };
 function miniStrike(dir, lag = 0){
   const it = miniNow();
   if (!it || it.tried) return false;
-  if (miniEta(it) + lag > MINI_IN + 0.01) return false;       // not green yet: no harm done
+  if (miniEta(it) + lag > miniIn() + 0.01) return false;       // not green yet: no harm done
   it.tried = true;
   if (dir !== it.dir){ verdict(false, 'WRONG WAY', 'brace yourself!', W/2, H*0.55); return true; }
   // a short, sharp blast that sweeps the whole pack over the edge
@@ -1172,21 +1948,18 @@ function miniStrike(dir, lag = 0){
   }
   const c = proj(0, z);
   emit(c.x, c.y - 30, 70, {area:50, spread:460, up:420, life:.8, size:6, colors:['#fff','#9fe4ff','#4fc3ff','#ffd23f'], floor:c.y});
-  const n = Math.max(2, Math.ceil(count*0.05));
-  count = Math.min(CAP, count + n);
-  pops.push({text:'+' + n, good:true, t:0});
+  gainEssence(6); R.kills += 9;
+  pops.push({text:'+ESSENCE', good:true, t:0});
   flashT = 0.1; shake = 16; freeze = 0.07; Sound.strike(0.8); Sound.boom(); Sound.monsterDie();
   banner = {text:'BLOWN AWAY!', sub:'', t:0.8};
   return true;
 }
 function miniHit(it){                          // they got to you
-  const n = Math.min(count, Math.max(4, Math.ceil(count*0.3)));
-  it.used = true; count -= n; hurtT = 0.4; shake = 22;
-  pops.push({text:'-' + n, good:false, t:0});
+  it.used = true; shake = 22;
   const p = proj(px, 0.4);
   emit(p.x, p.y - zeusSize()*0.6, 50, {area:30, spread:320, up:380, life:.8, size:7, colors:['#d8343a','#ffd23f','#fff'], floor:p.y});
-  Sound.hurt(); Sound.roar();
-  if (count <= 0){ state = 'lost'; endedAt = clock; Sound.defeat(); }
+  Sound.roar();
+  damage(18, 'A charging pack trampled you');
 }
 // a swipe is a quick, deliberate flick; anything gentler is just steering
 const FLICK_TIME = 130, FLICK_SIDE = 60, FLICK_UP = 50;           // ms and pixels
@@ -1196,12 +1969,20 @@ function trackFlick(id, x, y, t){
   const mine = flick.filter(p => p.id === id);
   flick.push({id, x, y, t, tx});
   const br = piece('bridge'), up = br && !br.tried;
-  if (!up && !miniReady()) return false;     // sideways flicks only count once the road turns green
+  const pack = !up && miniReady(), shields = !up && shieldUp();
+  if (!up && !pack && !shields) return false;     // sideways flicks only count once the road turns green
   for (const a of mine){
-    const dx = x - a.x, dy = y - a.y;
-    if (up ? -dy >= FLICK_UP && -dy > Math.abs(dx)*1.4 : Math.abs(dx) >= FLICK_SIDE && Math.abs(dx) > Math.abs(dy)*1.4){
-      const lag = clamp((performance.now() - t)/1000, 0, 0.1);
-      if (!(up ? bridgeSwipe(lag) : miniStrike(Math.sign(dx), lag))) return false;
+    const dx = x - a.x, dy = y - a.y, lag = clamp((performance.now() - t)/1000, 0, 0.1);
+    let struck = false;
+    if (up) struck = -dy >= FLICK_UP && -dy > Math.abs(dx)*1.4 && bridgeSwipe(lag);
+    else {
+      if (pack && Math.abs(dx) >= FLICK_SIDE && Math.abs(dx) > Math.abs(dy)*1.4) struck = miniStrike(Math.sign(dx), lag);
+      if (!struck && shields && Math.abs(dx) >= 44 && Math.abs(dx) > Math.abs(dy)*0.8){
+        const m = shieldCrossed(a.x, a.y, x, y);        // the flick has to cross the shield itself
+        if (m){ breakShield(m); struck = true; }
+      }
+    }
+    if (struck){
       tx = a.tx;                             // the swipe itself doesn't move Zeus
       flick = []; spent = {id, until:performance.now() + 300};
       return true;
@@ -1209,11 +1990,11 @@ function trackFlick(id, x, y, t){
   }
   return false;
 }
-const swipeLive = () => !!(piece('bridge') || miniNow());
+const swipeLive = () => !!(piece('bridge') || miniNow() || shieldUp());
 function drawMiniZone(){
   const it = miniNow();
   if (!it || it.tried) return;
-  const v = runSpeed(level), near = MINI_REACH + v*MINI_OUT, far = MINI_REACH + v*MINI_IN, now = miniEta(it) <= MINI_IN;
+  const v = runSpeed(level), near = MINI_REACH + v*MINI_OUT, far = MINI_REACH + v*miniIn(), now = miniEta(it) <= miniIn();
   quad(-1.02, 1.02, near, far, now ? 'rgba(90,255,90,.45)' : 'rgba(255,200,40,.32)');
   for (const z of [near, far]){
     const a = proj(-1.02, z), b = proj(1.02, z);
@@ -1229,7 +2010,7 @@ function drawPack(it, z){                      // a wall of monsters across the 
 function drawMiniCue(){
   const it = lv.items.find(o => o.op === 'mini' && !o.done && !o.used && miniEta(o) <= MINI_ARM + 0.7);
   if (!it || state !== 'run') return;
-  const now = miniEta(it) <= MINI_IN, col = it.tried ? '#aaa' : now ? '#6dff6a' : '#ffd23f', y = H*0.3, d = it.dir;
+  const now = miniEta(it) <= miniIn(), col = it.tried ? '#aaa' : now ? '#6dff6a' : '#ffd23f', y = H*0.3, d = it.dir;
   if (it.tried) return;
   for (let i = 0; i < 3; i++){              // chevrons marching the way to swipe
     const x = W/2 + d*((i - 1)*44 + (clock*60 % 44) - 22);
@@ -1239,7 +2020,7 @@ function drawMiniCue(){
 }
 
 /* ---------- set pieces in every level: the crumbling bridge and the fortress wall ---------- */
-const bridgeWindow = () => Math.max(0.42, 0.72 - 0.04*(level - 1));   // seconds you have to swipe up
+const bridgeWindow = () => Math.max(0.42, 0.72 - 0.04*(level - 1)) + 0.04*lvl('sandals');   // seconds you have to swipe up
 const wallReveal = () => Math.max(0.7, 1.15 - 0.06*(level - 1));      // how late the weak spot shows
 const BRIDGE_ARM = 1.4;
 const pieceEta = it => (it.z - dist - 0.5) / runSpeed(level);
@@ -1332,10 +2113,10 @@ function blowWall(it){
   banner = {text:'WALL DESTROYED!', sub:'', t:1.3};
 }
 function die(why){
-  state = 'lost'; fate = {why, t:0}; endedAt = clock + 0.9; stamp = null; banner = null;
-  count = Math.max(0, count);
+  endRun(); fate = {why, t:0}; endedAt = clock + 0.9; stamp = null; banner = null;
+  count = 0;
   hurtT = why === 'crash' ? 0.7 : 0; shake = why === 'crash' ? 34 : 8;
-  Sound.hurt(); Sound.roar(); Sound.defeat();
+  Sound.hurt(); Sound.roar();
   if (why === 'crash'){
     const q = proj(px, 0.3);
     emit(q.x, q.y - zeusSize()*0.7, 110, {area:36, spread:480, up:560, life:1.3, size:10, colors:['#8b8178','#c4bbae','#fff','#ffd23f'], floor:q.y});
@@ -1355,7 +2136,7 @@ function updatePieces(dt){
           emit(q.x, q.y, 3, {area:10, spread:90, up:60, life:.9, size:6 + 12*q.s, colors:['#ded6c4','#b3a89c','#8b8178'], floor:q.y + 260});
         }
       }
-      if (it.z - dist <= 0.5){ die('fell'); return; }
+      if (it.z - dist <= 0.5){ poseidon('fell', it); return; }
     } else {
       if (!it.spot) it.spot = [(Math.random() < 0.5 ? -1 : 1)*rand(0.28, 0.6), rand(0.3, 0.62)];
       for (const v of it.volleys){
@@ -1363,14 +2144,13 @@ function updatePieces(dt){
         if (v.warned && !v.done && eta <= v.at){
           v.done = true; Sound.crumble();
           if (myLane() === v.lane){
-            const n = Math.min(count, Math.max(3, Math.ceil(count*0.17)));
-            count -= n; hurtT = 0.3; shake = 14; Sound.hurt(); pops.push({text:'-' + n, good:false, t:0});
-            if (count <= 0){ state = 'lost'; endedAt = clock; Sound.defeat(); return; }
+            damage(12, 'Arrows from the ramparts');
+            if (state !== 'run') return;
           }
         }
       }
       if (eta <= wallReveal() && !it.shown){ it.shown = true; Sound.screech(); Sound.tick(); }
-      if (it.z - dist <= 0.7){ die('crash'); return; }
+      if (it.z - dist <= 0.7){ poseidon('crash', it); return; }
     }
   }
 }
@@ -1455,31 +2235,371 @@ function drawPieceCue(){
   }
 }
 
+/* ---------- world challenges: other tests of Zeus's power that join in later levels ---------- */
+const TRIALS = {
+  talos:  {title:'TALOS, THE BRONZE GIANT', how:'HOLD on him, let go in the GOLD', news:'NEW: Talos, hold then release', loss:0.4, win:'TALOS FALLS!', lose:'STOMPED!'},
+  birds:  {title:'MAN-EATING BIRDS!', how:'Draw CIRCLES to raise a whirlwind', news:'NEW: Birds, draw circles', loss:0.35, win:'BLOWN AWAY!', lose:'SHREDDED!'},
+  idols:  {title:'CURSED IDOLS!', how:'Drag through ALL of them in one stroke', news:'NEW: Idols, one unbroken stroke', loss:0.35, win:'IDOLS DESTROYED!', lose:'THEY SUMMONED!'},
+  boulder:{title:"TITAN'S BOULDER!", how:'TAP IT FAST to shatter it', news:'NEW: Boulder, tap like mad', loss:0.45, win:'SHATTERED!', lose:'CRUSHED!'}
+};
+const CHARGE_TIME = 1.15, ZONE_TOP = 0.94;
+// the challenge bearing down right now
+const trial = () => state === 'run' ? lv.items.find(it => it.op === 'trial' && !it.done && pieceEta(it) <= it.T) || null : null;
+const closeness = it => clamp(1 - pieceEta(it)/it.T, 0, 1);
+function trialStart(it){
+  const s = it.s = {touched:false, charge:0, id:null, turn:0, banked:0, trace:new Map(), lit:[], taps:0, cracks:[], hitT:-9};
+  if (it.kind === 'talos') s.zone = Math.max(0.14, 0.24 - 0.012*(level - 2));
+  if (it.kind === 'birds') s.need = level < 7 ? 3 : 4;
+  if (it.kind === 'boulder') s.need = clamp(6 + Math.floor((level - 5)*0.8), 6, 13);
+  if (it.kind === 'idols'){
+    const n = level < 7 ? 4 : level < 11 ? 5 : 6;
+    const spots = [[.18,.39],[.8,.40],[.5,.48],[.22,.60],[.78,.59],[.5,.36]];
+    s.idols = spots.slice(0, n).map(([x,y]) => ({x:W*x + rand(-12,12), y:H*y + rand(-10,10)}));
+  }
+  Sound.warn(); Sound.roar(); shake = 10;
+}
+function trialBox(it){
+  const k = closeness(it), m = Math.min(W, H*0.55);
+  if (it.kind === 'talos') return {x:W/2, y:H*(0.55 + 0.07*k), u:m*(0.17 + 0.07*k)};       // y is his feet
+  return {x:W/2, y:H*(0.43 + 0.1*k), r:m*(0.16 + 0.15*k)};
+}
+const loops = s => (s.banked + Math.abs(s.turn))/(Math.PI*2);
+const progress = it => it.kind === 'talos' ? it.s.charge : it.kind === 'birds' ? loops(it.s)/it.s.need :
+                       it.kind === 'idols' ? it.s.lit.length/it.s.idols.length : it.s.taps/it.s.need;
+function winTrial(it){
+  if (it.done) return;
+  if (!it.s) trialStart(it);
+  const s = it.s, def = TRIALS[it.kind];
+  it.done = true;
+  gainEssence(10); R.kills += 8; pops.push({text:'+ESSENCE', good:true, t:0});
+  banner = {text:def.win, sub:'', t:1.3}; stamp = null;
+  flashT = 0.14; shake = 30; freeze = 0.1; Sound.boom(); Sound.strike(1); Sound.farThunder();
+  const floor = H*0.74;
+  if (it.kind === 'talos' || it.kind === 'boulder'){
+    const b = trialBox(it), cy = it.kind === 'talos' ? b.y - b.u*1.35 : b.y, size = it.kind === 'talos' ? b.u*1.2 : b.r;
+    for (const [dx, seed] of [[0,3], [-0.6,13], [0.6,27]]){ smiteHits.push({x:b.x + dx*size, y:cy + Math.abs(dx)*30, t:0, seed}); zapTo(b.x + dx*size, cy); }
+    const colors = it.kind === 'talos' ? ['#d99a45','#b8792f','#7a4a17','#ffd98a'] : ['#8b8178','#a59b90','#6b625a','#c4bbae'];
+    for (let i = 0; i < 130; i++){
+      const x = b.x + rand(-1,1)*size*0.8, y = cy + rand(-1,1)*size;
+      emit(x, y, 1, {area:6, spread:160, up:520, life:1.6, size:rand(8,22), colors, floor});
+      const q = parts[parts.length - 1]; if (q) q.vx += (x - b.x)*4.5;
+    }
+    emit(b.x, cy, 80, {spread:620, up:560, life:1, size:5, colors:['#fff','#9fe4ff','#ffe14a'], shape:'spark', floor});
+  } else if (it.kind === 'idols'){
+    trialFx = {kind:'idols', t:0, pts:s.idols.map((q, i) => s.idols[s.lit[i] !== undefined ? s.lit[i] : i])};
+    for (const q of s.idols){
+      zapTo(q.x, q.y); smiteHits.push({x:q.x, y:q.y, t:0, seed:Math.floor(rand(1,999))});
+      emit(q.x, q.y, 34, {area:18, spread:340, up:420, life:1.2, size:11, colors:['#8b8178','#c4bbae','#7dff6a','#fff'], floor});
+    }
+    Sound.crumble();
+  } else {
+    trialFx = {kind:'birds', t:0, k:closeness(it)};
+    Sound.whoosh(); Sound.screech();
+  }
+}
+function failTrial(it){
+  const def = TRIALS[it.kind];
+  it.done = true;
+  shake = 32; flashT = 0.12; Sound.boom(); Sound.roar();
+  const q = proj(px, 0.3);
+  emit(q.x, q.y - zeusSize()*0.6, 90, {area:50, spread:420, up:480, life:1.1, size:10,
+       colors: it.kind === 'birds' ? ['#4a4038','#8a6a3a','#fff','#c33'] : it.kind === 'idols' ? ['#7dff6a','#2c5f2a','#fff'] : ['#8b8178','#c4bbae','#ff7a1f','#fff'], floor:q.y});
+  verdict(false, def.lose, 'it cost you dearly', W/2, H*0.42);
+  damage(22, def.lose);
+}
+function updateTrials(dt){
+  if (trialFx && (trialFx.t += dt) > 1.1) trialFx = null;
+  const it = trial();
+  if (!it) return;
+  if (!it.s) trialStart(it);
+  const s = it.s;
+  if (it.kind === 'talos' && s.id !== null){
+    s.charge += dt/CHARGE_TIME;
+    shake = Math.max(shake, s.charge*6);
+    if (s.charge >= 1){                                       // held too long: it bites back
+      s.id = null; s.charge = 0;
+      damage(Math.min(9, count - 1), 'Your own lightning');
+      shake = 20; Sound.strike(0.7);
+      const q = proj(px, 0); smiteHits.push({x:q.x, y:q.y - zeusSize()*0.7, t:0, seed:7});
+      verdict(false, 'BACKFIRE!', 'let go in the gold', W/2, H*0.68);
+    }
+  }
+  if (pieceEta(it) <= 0.08) failTrial(it);
+}
+/* gestures */
+function tapBoulder(it, x, y){
+  const s = it.s, b = trialBox(it);
+  s.taps++; s.touched = true; s.hitT = clock;
+  s.cracks.push({a:rand(0, Math.PI*2), bend:rand(-0.5, 0.5), len:rand(0.55, 0.95)});
+  zapTo(x, y); sparks(x, y, 12); Sound.strike(0.25); Sound.crumble(); shake = Math.max(shake, 8);
+  emit(b.x, b.y, 6, {area:b.r*0.6, spread:200, up:260, life:.8, size:9, colors:['#8b8178','#c4bbae'], floor:H*0.74});
+  if (s.taps >= s.need) winTrial(it);
+}
+function touchIdols(it, a, b){
+  const s = it.s;
+  const dx = b.x - a.x, dy = b.y - a.y, len = dx*dx + dy*dy;
+  s.idols.forEach((q, i) => {
+    if (s.lit.includes(i)) return;
+    const f = len ? clamp(((q.x - a.x)*dx + (q.y - a.y)*dy)/len, 0, 1) : 0;
+    if (Math.hypot(q.x - a.x - dx*f, q.y - a.y - dy*f) > 38) return;
+    s.lit.push(i); s.touched = true; sparks(q.x, q.y, 16); Sound.zap(); Sound.tick(); shake = Math.max(shake, 6);
+  });
+  if (s.lit.length === s.idols.length) winTrial(it);
+}
+// add up how far the finger's direction has turned: circles build it, scribbles cancel out
+function stir(it, id, x, y){
+  const s = it.s;
+  let t = s.trace.get(id);
+  if (!t){ s.trace.set(id, {x, y, head:null}); return; }
+  const dx = x - t.x, dy = y - t.y;
+  if (Math.hypot(dx, dy) < 9) return;
+  const head = Math.atan2(dy, dx);
+  if (t.head !== null){
+    let d = head - t.head;
+    d = Math.atan2(Math.sin(d), Math.cos(d));
+    if (Math.abs(d) < 2.2){
+      const before = Math.floor(loops(s));
+      s.turn += d;
+      if (Math.abs(s.turn) > 1.5) s.touched = true;
+      if (Math.floor(loops(s)) > before){ Sound.whoosh(); shake = Math.max(shake, 8); }
+      if (loops(s) >= s.need){ winTrial(it); return; }
+    }
+  }
+  t.x = x; t.y = y; t.head = head;
+}
+function trialDown(id, x, y){                    // true when the touch belongs to the challenge, not steering
+  const it = trial();
+  if (!it || !it.s) return false;
+  const s = it.s;
+  if (it.kind === 'talos'){
+    const b = trialBox(it);
+    if (Math.abs(x - b.x) > b.u*1.4 || y < b.y - b.u*2.8 || y > b.y + 26) return false;
+    if (s.id === null){ s.id = id; s.charge = 0; s.touched = true; Sound.charge(CHARGE_TIME); }
+    return true;
+  }
+  if (it.kind === 'boulder'){
+    const b = trialBox(it);
+    if (Math.hypot(x - b.x, y - b.y) > b.r + 32) return false;
+    tapBoulder(it, x, y);
+    return true;
+  }
+  if (it.kind === 'idols'){ s.trace.set(id, {x, y}); touchIdols(it, {x, y}, {x, y}); }
+  else s.trace.set(id, {x, y, head:null});
+  return false;                                              // dragging still steers
+}
+function trialMove(id, x, y){
+  const it = trial();
+  if (!it || !it.s) return false;
+  const s = it.s;
+  if (it.kind === 'talos') return s.id === id;
+  if (it.kind === 'idols'){ const a = s.trace.get(id) || {x, y}; s.trace.set(id, {x, y}); touchIdols(it, a, {x, y}); }
+  else if (it.kind === 'birds') stir(it, id, x, y);
+  return false;
+}
+function releaseTalos(it){
+  const s = it.s, c = s.charge;
+  s.id = null; s.charge = 0;
+  if (c >= ZONE_TOP - s.zone && c <= ZONE_TOP){ winTrial(it); return; }
+  const q = trialBox(it);
+  sparks(q.x, q.y - q.u*1.4, 8); Sound.zap();
+  verdict(false, c < ZONE_TOP - s.zone ? 'NOT ENOUGH' : 'TOO LONG', 'hold again!', W/2, H*0.68);
+}
+function trialUp(id, cancelled){
+  const it = trial();
+  if (!it || !it.s) return;
+  const s = it.s;
+  if (it.kind === 'talos'){
+    if (s.id !== id) return;
+    if (cancelled){ s.id = null; s.charge = 0; } else releaseTalos(it);
+  } else if (it.kind === 'idols'){
+    if (!s.trace.delete(id)) return;
+    if (s.lit.length && s.lit.length < s.idols.length && !s.trace.size){ s.lit = []; verdict(false, 'ONE STROKE!', "don't lift your finger", W/2, H*0.69); }
+  } else if (it.kind === 'birds' && s.trace.delete(id)){ s.banked += Math.abs(s.turn); s.turn = 0; }
+}
+function trialKey(down){                         // keyboard stand-in: E
+  const it = trial();
+  if (!it || !it.s) return false;
+  const s = it.s;
+  if (it.kind === 'talos'){
+    if (down && s.id === null){ s.id = 'key'; s.charge = 0; s.touched = true; }
+    else if (!down && s.id === 'key') releaseTalos(it);
+  } else if (down){
+    if (it.kind === 'boulder'){ const b = trialBox(it); tapBoulder(it, b.x, b.y); }
+    else if (it.kind === 'birds'){ s.banked += Math.PI; s.touched = true; if (loops(s) >= s.need) winTrial(it); }
+    else { const q = s.idols[s.idols.findIndex((_, i) => !s.lit.includes(i))]; if (q) touchIdols(it, q, q); }
+  }
+  return true;
+}
+/* drawing */
+function drawTalos(it){
+  const b = trialBox(it), s = it.s, x = b.x, y = b.y, u = b.u, c = s.charge;
+  const bronze = '#b8792f', light = '#d99a45', dark = '#7a4a17', sway = Math.sin(clock*3)*u*0.05;
+  const rect = (dx, dy, w, h, col) => { g.fillStyle = col; g.fillRect(x + dx*u, y - dy*u, w*u, h*u); };
+  oval(x, y + 4, u*1.1, u*0.24, 'rgba(0,0,0,.35)');
+  for (const d of [-1, 1]){ rect(d*0.36 - 0.2, 0.95, 0.4, 0.95, bronze); rect(d*0.36 - 0.26, 0.14, 0.52, 0.16, dark); }
+  poly([x - u*0.75 + sway, y - u*1.95, x + u*0.75 + sway, y - u*1.95, x + u*0.5, y - u*0.9, x - u*0.5, y - u*0.9], light);
+  rect(-0.5, 1.02, 1.0, 0.18, dark);
+  circle(x + sway, y - u*1.55, u*0.2, dark); circle(x + sway, y - u*1.55, u*0.11, s.id !== null ? '#9fe4ff' : '#ffb02e');
+  for (const d of [-1, 1]){
+    line([x + d*u*0.72 + sway, y - u*1.85, x + d*u*1.08 + sway, y - u*1.4, x + d*u*1.02, y - u*0.85 - (d > 0 ? Math.sin(clock*3)*u*0.2 : 0)], bronze, u*0.3);
+    circle(x + d*u*0.74 + sway, y - u*1.87, u*0.25, light);
+  }
+  line([x + u*1.04, y - u*0.1, x + u*1.04, y - u*2.4], '#5a3a14', u*0.1);
+  poly([x + u*0.9, y - u*2.4, x + u*1.04, y - u*2.75, x + u*1.18, y - u*2.4], '#ffd98a');
+  circle(x + sway, y - u*2.22, u*0.33, bronze);
+  poly([x - u*0.12 + sway, y - u*2.5, x + sway, y - u*2.88, x + u*0.4 + sway, y - u*2.6, x + u*0.12 + sway, y - u*2.45], '#c22f2f');
+  rect(-0.27 + sway/u, 2.3, 0.54, 0.12, dark);
+  for (const d of [-1, 1]) circle(x + d*u*0.13 + sway, y - u*2.24, u*0.065, '#ff3b1f');
+  if (s.id !== null){                                           // the bolt building between Zeus and the giant
+    const h = handPos(), n = 1 + Math.floor(c*4);
+    for (let i = 0; i < n; i++) lightning(h.x, h.y, x + sway + Math.sin(clock*17 + i*2)*u*0.4*c, y - u*1.55, 1 + c*3, Math.floor(clock*22) + i*17);
+    circle(h.x, h.y, 8 + c*26, 'rgba(150,220,255,.55)');
+  }
+}
+function drawBoulder(it){
+  const b = trialBox(it), s = it.s, kick = clock - s.hitT < 0.1 ? 1 : 0;
+  const x = b.x + (kick ? rand(-6,6) : 0), y = b.y - kick*8 + Math.abs(Math.sin(clock*9))*-6, r = b.r, roll = clock*5;
+  oval(x, b.y + r*0.98, r*0.95, r*0.2, 'rgba(0,0,0,.4)');
+  circle(x, y, r, '#6b625a'); circle(x - r*0.12, y - r*0.14, r*0.84, '#8b8178');
+  for (let i = 0; i < 7; i++){                                  // pits tumbling toward you
+    const f = ((roll*0.16 + i/7) % 1), py = y - r*0.8 + f*r*1.6, px2 = x + Math.sin(i*2.7)*r*0.62*Math.sin(Math.PI*(0.1 + f*0.8));
+    oval(px2, py, r*(0.07 + (i % 3)*0.03), r*(0.07 + (i % 3)*0.03)*Math.sin(Math.PI*(0.12 + f*0.76)), '#5a524b');
+  }
+  for (const c of s.cracks){
+    const mx = x + Math.cos(c.a + c.bend)*r*c.len*0.55, my = y + Math.sin(c.a + c.bend)*r*c.len*0.55;
+    const pts = [x, y, mx, my, x + Math.cos(c.a)*r*c.len, y + Math.sin(c.a)*r*c.len];
+    line(pts, 'rgba(120,215,255,.7)', 8); line(pts, '#fff', 3);
+  }
+  if (Math.random() < 0.5) emit(x + rand(-1,1)*r, b.y + r*0.9, 2, {area:8, spread:120, up:150, life:.7, size:8, colors:['#c4bbae','#ded6c4'], floor:b.y + r + 20});
+}
+function bird(x, y, u, flap){
+  const w = Math.sin(flap)*u*0.8;
+  poly([x - u*0.3, y, x - u*1.5, y - w, x - u*0.7, y + u*0.35], '#6a4a26');
+  poly([x + u*0.3, y, x + u*1.5, y - w, x + u*0.7, y + u*0.35], '#6a4a26');
+  oval(x, y, u*0.42, u*0.55, '#3d2c1c');
+  circle(x, y + u*0.42, u*0.3, '#4f3a24');
+  for (const d of [-1, 1]) circle(x + d*u*0.13, y + u*0.38, u*0.08, '#ff3b1f');
+  poly([x - u*0.14, y + u*0.55, x, y + u*0.98, x + u*0.14, y + u*0.55], '#e0b24a');
+}
+function drawBirds(k, spread){                     // k: how close; spread: how far they've been flung
+  for (let i = 0; i < 15; i++){
+    const a = clock*(1.5 + (i % 3)*0.35)*(1 + spread*3) + i*2.4, far = (0.55 + (i % 4)*0.15)*(1 + spread*2.2);
+    const x = W/2 + Math.cos(a)*W*(0.42 - 0.18*k)*far, y = H*(0.37 + 0.2*k) + Math.sin(a*1.3 + i)*H*0.09*far - spread*H*0.25;
+    bird(x, y, Math.min(W, 430)*(0.032 + 0.022*k + 0.006*(i % 3)), clock*14 + i);
+  }
+}
+function drawTornado(p){
+  if (p <= 0.03) return;
+  const base = H*0.66, h = H*(0.1 + 0.27*Math.min(1, p));
+  for (let i = 0; i < 16; i++){
+    const f = i/15, y = base - f*h, rw = 10 + f*W*0.34*Math.min(1, p + 0.15), a = clock*15 + i*0.9;
+    g.strokeStyle = `rgba(225,245,255,${0.75 - f*0.35})`; g.lineWidth = 3 + p*3;
+    g.beginPath(); g.ellipse(W/2 + Math.sin(clock*6 + i*0.6)*14*f, y, rw, rw*0.2, 0, a, a + 4.6); g.stroke();
+  }
+}
+function drawIdol(q, lit){
+  const x = q.x, y = q.y + Math.sin(clock*4 + q.x)*3;
+  circle(x, y, 34, lit ? 'rgba(130,220,255,.55)' : 'rgba(90,255,90,.22)');
+  poly([x - 19, y + 28, x - 15, y - 6, x + 15, y - 6, x + 19, y + 28], '#6d6a62');
+  circle(x, y - 12, 17, '#8a867c');
+  poly([x - 16, y - 20, x - 24, y - 38, x - 5, y - 27], '#6d6a62'); poly([x + 16, y - 20, x + 24, y - 38, x + 5, y - 27], '#6d6a62');
+  for (const d of [-1, 1]) circle(x + d*6, y - 13, 4, lit ? '#fff' : '#6dff6a');
+  line([x - 7, y - 3, x, y - 6, x + 7, y - 3], '#2c2a26', 3);
+  line([x - 9, y + 8, x + 9, y + 20], lit ? '#9fe4ff' : '#4fbf4a', 3); line([x + 9, y + 8, x - 9, y + 20], lit ? '#9fe4ff' : '#4fbf4a', 3);
+}
+function finger(x, y, down){
+  circle(x, y, down ? 17 : 22, 'rgba(255,255,255,.5)');
+  g.strokeStyle = '#fff'; g.lineWidth = 3; g.beginPath(); g.arc(x, y, down ? 17 : 22, 0, 7); g.stroke();
+}
+function trialHint(it){                          // a ghost finger shows the move until you try it
+  const s = it.s, T = clock;
+  if (it.kind === 'talos'){
+    const b = trialBox(it), y = b.y - b.u*1.35, k = (T*1.4) % 1;
+    g.strokeStyle = `rgba(255,255,255,${1 - k})`; g.lineWidth = 4; g.beginPath(); g.arc(b.x, y, 20 + k*36, 0, 7); g.stroke();
+    finger(b.x, y, true);
+  } else if (it.kind === 'birds'){
+    const a = T*6, cx = W/2, cy = H*0.55, r = Math.min(62, W*0.16);
+    for (let i = 8; i >= 1; i--) circle(cx + Math.cos(a - i*0.28)*r, cy + Math.sin(a - i*0.28)*r, 10 - i*0.8, `rgba(255,255,255,${0.5 - i*0.05})`);
+    finger(cx + Math.cos(a)*r, cy + Math.sin(a)*r, true);
+  } else if (it.kind === 'idols'){
+    const pts = [...s.idols].sort((a,b) => Math.atan2(a.y - H*0.48, a.x - W/2) - Math.atan2(b.y - H*0.48, b.x - W/2));
+    const f = ((T/2) % 1)*(pts.length - 1), i = Math.floor(f), a = pts[i], b = pts[Math.min(pts.length - 1, i + 1)], k = f - i;
+    g.setLineDash([6, 9]); line(pts.flatMap(q => [q.x, q.y]), 'rgba(255,255,255,.55)', 3); g.setLineDash([]);
+    finger(a.x + (b.x - a.x)*k, a.y + (b.y - a.y)*k, true);
+  } else {
+    const b = trialBox(it), down = Math.sin(T*18) > 0;
+    finger(b.x + b.r*0.2, b.y + b.r*0.15 - (down ? 0 : 14), down);
+  }
+}
+function drawTrialBehind(){                      // the big ones stand in the road, behind Zeus
+  const it = trial();
+  if (!it || !it.s) return;
+  if (it.kind === 'talos') drawTalos(it);
+  else if (it.kind === 'boulder') drawBoulder(it);
+}
+function drawTrialFront(){
+  if (state !== 'run') return;
+  if (trialFx){
+    if (trialFx.kind === 'birds'){
+      g.save(); g.globalAlpha = clamp(1.4 - trialFx.t*1.3, 0, 1);
+      drawTornado(1 + trialFx.t*0.3); drawBirds(trialFx.k, trialFx.t*1.6);
+      g.restore();
+    } else if (trialFx.t < 0.6){
+      const h = handPos(), pts = [h, ...trialFx.pts];
+      for (let i = 1; i < pts.length; i++) lightning(pts[i-1].x, pts[i-1].y, pts[i].x, pts[i].y, 6*(1 - trialFx.t), Math.floor(clock*28) + i*23);
+    }
+  }
+  const it = trial();
+  if (!it || !it.s) return;
+  const s = it.s, def = TRIALS[it.kind];
+  if (it.kind === 'birds'){ drawTornado(progress(it)); drawBirds(closeness(it), 0); }
+  if (it.kind === 'idols'){
+    for (let i = 1; i < s.lit.length; i++){ const a = s.idols[s.lit[i-1]], b = s.idols[s.lit[i]]; lightning(a.x, a.y, b.x, b.y, 3, Math.floor(clock*20) + i*13); }
+    s.idols.forEach((q, i) => drawIdol(q, s.lit.includes(i)));
+  }
+  if (!s.touched) trialHint(it);
+  const y = H*0.17, left = clamp(pieceEta(it)/it.T, 0, 1);
+  label(def.title, W/2, y, Math.min(27, W/15), '#ffd23f');
+  label(def.how, W/2, y + 27, Math.min(16, W/24), '#fff');
+  g.fillStyle = 'rgba(10,15,40,.7)'; g.fillRect(W*0.14, y + 42, W*0.72, 6);
+  g.fillStyle = left < 0.3 ? '#ff5a4f' : '#ffe14a'; g.fillRect(W*0.14, y + 42, W*0.72*left, 6);      // time left
+  const gx = W*0.14, gw = W*0.72, gy = y + 54, p = clamp(progress(it), 0, 1);                           // how far along you are
+  g.fillStyle = 'rgba(10,15,40,.85)'; g.fillRect(gx - 3, gy - 3, gw + 6, 22);
+  if (it.kind === 'talos'){
+    const lo = ZONE_TOP - s.zone, inGold = s.charge >= lo && s.charge <= ZONE_TOP;
+    g.fillStyle = inGold ? '#8dff8a' : '#e8a914'; g.fillRect(gx + gw*lo, gy, gw*s.zone, 16);
+    g.fillStyle = '#c22f2f'; g.fillRect(gx + gw*ZONE_TOP, gy, gw*(1 - ZONE_TOP), 16);
+    g.fillStyle = 'rgba(140,220,255,.9)'; g.fillRect(gx, gy + 4, gw*p, 8);
+    g.fillStyle = '#fff'; g.fillRect(gx + gw*p - 2, gy - 4, 5, 24);
+    if (inGold) label('LET GO!', W/2, H*0.68, 34, '#6dff6a');
+  } else {
+    g.fillStyle = '#6fd0ff'; g.fillRect(gx, gy, gw*p, 16);
+    const n = it.kind === 'idols' ? s.idols.length : s.need;
+    for (let i = 1; i < n; i++){ g.fillStyle = 'rgba(255,255,255,.55)'; g.fillRect(gx + gw*i/n - 1, gy, 2, 16); }
+  }
+}
+
 /* ---------- boss fight ---------- */
 const AMMO = {Cyclops:'rock', Minotaur:'axe', Medusa:'gaze', Cerberus:'fire', Hydra:'acid', Hades:'soul', Kronos:'scythe'};
 const laneX = l => l ? 0.5 : -0.5;
 const myLane = () => px < 0 ? 0 : 1;
 function startFight(){
-  state = 'battle'; harpies = [];
-  // a runaway lead still pays off, but doesn't turn the boss into a pushover
-  const base = Math.max(lv.best, Math.round(count*0.4));
-  lv.boss = bossHealth(level, base); foe = lv.boss;
+  state = 'battle'; harpies = []; mobs = []; darts = []; fx = []; hint = null;
+  for (const o of orbs) gainEssence(o.v);
+  orbs = [];
+  lv.boss = bossHealth(level); foe = lv.boss;
   Sound.roar();
   for (const it of lv.items) it.done = it.used = true;
-  B = {mode:'intro', t:0, age:0, x:0, z:lv.bossZ + 2 - dist, y:0, lane:0, haz:[], last:'', turn:0, rage:false,
-       msg:bossName().toUpperCase() + '!', msgT:1.4, base, sp:null, stone:null, flinch:0, stagger:0, spots:[], catch:null};
+  B = {mode:'intro', t:0, age:0, x:0, z:Math.max(8, lv.bossZ + 2 - dist), y:0, lane:0, haz:[], last:'', turn:0, rage:false,
+       msg:bossName().toUpperCase() + '!', msgT:1.4, base:55 + 5*(level - 1), sp:null, stone:null, flinch:0, stagger:0, spots:[], catch:null};
 }
 const pace = () => Math.max(0.72, 1 - level*0.025) * (B.rage ? 0.82 : 1);   // smaller = faster
 function say(text, t){ B.msg = text; B.msgT = t || 0.9; }
 function setMode(m){ B.mode = m; B.t = 0; if (m !== 'special'){ B.sp = null; B.stone = null; } }
 function hurt(frac, lane){
-  const n = Math.min(count, Math.max(2, Math.ceil(B.base * frac)));
-  count -= n; shake = 14; hurtT = 0.35;
-  Sound.hurt();
-  pops.push({text:'-' + n, good:false, t:0});
   const p = proj(px, 0.3);
   emit(p.x, p.y - halfW()*0.3, 34, {spread:330, up:420, life:.8, size:8, colors:['#ff5a4f','#ffd23f','#fff'], floor:p.y});
-  if (count <= 0){ state = 'lost'; endedAt = clock; Sound.defeat(); }
+  damage(Math.max(2, Math.ceil(B.base*frac)), bossName() + ' struck you down');
 }
 function impact(h){
   Sound.crumble();
@@ -2367,16 +3487,15 @@ function lightning(x1,y1,x2,y2,width,seed,color){
 }
 
 /* ----- Zeus ----- */
-const RANKS = [[0,'Spark'],[25,'Charged'],[100,'Storm'],[400,'Tempest'],[1500,'KING OF THE GODS']];
-const tierOf = n => RANKS.filter(r => n >= r[0]).length - 1;
-function zeusSize(){ return halfW()*0.46*(1 + tierOf(count)*0.08); }
+const zTier = () => Math.min(4, Math.floor(boonTotal()/4));      // he crackles harder as boons stack up
+function zeusSize(){ return halfW()*0.46*(1 + zTier()*0.06); }
 function handPos(){                       // where bolts leave from
   const p = proj(px, zeusZ), u = zeusSize();
   return {x: p.x + u*0.36, y: p.y - u*1.02};
 }
 function zeus(){
-  const p = proj(px, zeusZ), u = zeusSize(), tier = tierOf(count);
-  const charge = clamp(Math.log10(count + 1) / 3.5, 0, 1);   // grows smoothly with power
+  const p = proj(px, zeusZ), u = zeusSize(), tier = zTier();
+  const charge = clamp(0.12 + boonTotal()/45, 0, 0.65);   // grows with every boon, without burying the road
   const X = v => p.x + v*u, Y = v => p.y - v*u;
   const tick = Math.floor(clock*11);
   // aura
@@ -2427,8 +3546,6 @@ function zeus(){
   }
   if (tier >= 3) for (let i = 0; i < tier - 1; i++)       // strikes from the sky
     if (r() < 0.35) lightning(X((r()-.5)*2.4), Y(2.8), X((r()-.5)*1.6), Y(0), 1.5, tick*53 + i);
-  badge('⚡' + count, p.x, p.y + 28, '#1757b8');       // below his feet so gates stay readable
-  if (state !== 'storm') label(RANKS[tier][1], p.x, p.y + 54, 14, '#bfefff');
 }
 
 /* ----- monsters ----- */
@@ -2493,44 +3610,6 @@ function monster(kind, x, y, u){
     line([X(.5),Y(1.4), X(.2),Y(1.5), X(-.06),Y(1.34)], '#cbd3da', u*.1);
   }
 }
-function pack(it, z){
-  const kind = foeKind(it);                           // Cyclops, Minotaur or Medusa
-  const x = it.lane ? 0.5 : -0.5;
-  const spots = [[0,0],[-.2,1.6],[.2,1.6],[-.14,3.4],[.14,3.4]];
-  const n = Math.min(5, Math.ceil(it.v / 6));
-  for (let i = n - 1; i >= 0; i--){
-    const p = proj(x + spots[i][0], z + spots[i][1]);
-    monster(kind, p.x, p.y, halfW()*0.32*p.s);
-  }
-  const p = proj(x, z);
-  if (z < 28) badge(it.v, p.x, p.y - halfW()*0.5*p.s - 18, '#8f1a22');
-}
-
-/* ----- temple gates ----- */
-function gate(it, z){
-  const x = it.lane ? 0.5 : -0.5, p = proj(x, z);
-  const small = it.op === '+' && it.v === 1;
-  const w = halfW()*0.86*p.s, h = halfW()*(small ? 0.18 : 0.46)*p.s, L = p.x - w/2;
-  const fill = it.op === 'faith' ? 'rgba(214,150,10,.94)'
-             : it.op === '+' || it.op === '×' ? 'rgba(30,100,215,.9)' : 'rgba(185,35,50,.9)';
-  g.fillStyle = fill; g.fillRect(L, p.y - h, w, h);
-  g.strokeStyle = '#f4ead2'; g.lineWidth = Math.max(1, 2.5*p.s); g.strokeRect(L, p.y - h, w, h);
-  if (!small){                                   // columns and pediment
-    for (const cx of [L, L + w - w*0.09]){
-      g.fillStyle = '#f4ead2'; g.fillRect(cx, p.y - h, w*0.09, h);
-      g.fillStyle = '#c9bb98'; g.fillRect(cx + w*0.035, p.y - h, w*0.02, h);
-    }
-    poly([L - w*0.03,p.y - h, p.x,p.y - h*1.32, L + w*1.03,p.y - h], '#f4ead2');
-  }
-  if (it.op === 'faith'){
-    poly([p.x+w*.05,p.y-h*.94, p.x-w*.12,p.y-h*.58, p.x-w*.01,p.y-h*.6, p.x-w*.06,p.y-h*.34,
-          p.x+w*.13,p.y-h*.7, p.x+w*.02,p.y-h*.68], '#fff6a8');
-    label('+2 FAITH', p.x, p.y - h*0.18, h*0.2);
-    return;
-  }
-  const sign = it.op === '-' ? '−' : it.op;
-  label(sign + it.v, p.x, p.y - h/2, h*(small ? 0.85 : 0.52));
-}
 function column(x, z){
   const p = proj(x, z), u = halfW()*p.s;
   g.fillStyle = '#e9dfc8'; g.fillRect(p.x - u*.07, p.y - u*.7, u*.14, u*.7);
@@ -2539,12 +3618,18 @@ function column(x, z){
   g.fillRect(p.x - u*.11, p.y - u*.77, u*.22, u*.08); g.fillRect(p.x - u*.1, p.y - u*.04, u*.2, u*.06);
 }
 
-/* ----- backdrop: Olympus at sunset ----- */
+/* ----- backdrop: a different land past each boss ----- */
+const LANDS = [
+  {sky:['#14123a','#5b3a82','#d8657a','#ffbd6b'], sun:'#ffd77a', halo:'rgba(255,200,110,.25)', far:'#6d4a85', near:'#2f2c58', sea:['#b86a86','#3d5b93','#0f3a5c'], glint:'255,205,120', cloud:'rgba(255,214,222,.28)', wave:'rgba(180,225,255,.22)', road:'#ded6c4', edge:'#c99316'},
+  {sky:['#0d4fa8','#2f86d6','#7cc4ee','#d8f4ff'], sun:'#fffbe0', halo:'rgba(255,250,210,.35)', far:'#7aa3b8', near:'#3f7a66', sea:['#8fdce0','#1189a8','#06486a'], glint:'255,255,235', cloud:'rgba(255,255,255,.6)', wave:'rgba(225,250,255,.35)', road:'#efe9d8', edge:'#2f7be8'},
+  {sky:['#050104','#22060c','#5a1210','#b0401a'], sun:'#ff5a2a', halo:'rgba(255,80,30,.3)', far:'#3a1418', near:'#16080c', sea:['#a8360f','#4a0e0a','#1a0406'], glint:'255,120,40', cloud:'rgba(90,40,50,.45)', wave:'rgba(255,140,40,.4)', road:'#9a8f94', edge:'#7a1f1a'}
+];
+const land = () => LANDS[R ? region() : 0];
 function oval(x,y,rx,ry,color){ g.fillStyle = color; g.beginPath(); g.ellipse(x,y,rx,ry,0,0,7); g.fill(); }
 function backdrop(){
   const hz = horizon(), shift = -px*14;
-  const sky = g.createLinearGradient(0,0,0,hz);
-  sky.addColorStop(0,'#14123a'); sky.addColorStop(.55,'#5b3a82'); sky.addColorStop(.85,'#d8657a'); sky.addColorStop(1,'#ffbd6b');
+  const sky = g.createLinearGradient(0,0,0,hz), L = land(), where = R ? region() : 0;
+  [0, .55, .85, 1].forEach((at, i) => sky.addColorStop(at, L.sky[i]));
   g.fillStyle = sky; g.fillRect(-20,-20,W+40,hz+20);
   for (let i = 0; i < 45; i++){
     g.globalAlpha = 0.35 + 0.35*Math.sin(clock*2 + i*1.7);
@@ -2552,7 +3637,8 @@ function backdrop(){
   }
   g.globalAlpha = 1;
   const sx = W*0.2 + shift*0.3;                                  // setting sun
-  circle(sx, hz, 62, 'rgba(255,200,110,.25)'); circle(sx, hz, 38, '#ffd77a');
+  const sunY = where === 1 ? hz*0.5 : hz;
+  circle(sx, sunY, 62, L.halo); circle(sx, sunY, 38, L.sun);
   const flash = clock % 5;                                       // far-off storm
   if (flash < 0.14) lightning(W*(0.3 + 0.4*((Math.floor(clock/5)*0.37)%1)), 0, W*0.45, hz*0.75, 1, Math.floor(clock/5)+3);
   const ridge = (base, h, color, move, seed) => {
@@ -2560,8 +3646,9 @@ function backdrop(){
     for (let x = -40; x <= W+60; x += 38) p.push(x + move, hz - base - r()*h);
     p.push(W+60, hz); poly(p, color);
   };
-  ridge(14, 38, '#6d4a85', shift*0.4, 4);
+  ridge(14, where === 2 ? 70 : 38, L.far, shift*0.4, 4);
   // Mount Olympus with its temple
+  if (where === 0){
   const mx = W*0.72 + shift, top = hz*0.46, wide = W*0.42;
   poly([mx-wide,hz, mx-wide*.45,hz-(hz-top)*.55, mx-30,top, mx+30,top, mx+wide*.4,hz-(hz-top)*.6, mx+wide,hz], '#43376b');
   poly([mx-30,top, mx+30,top, mx+52,top+30, mx+30,top+22, mx+12,top+38, mx-8,top+20, mx-28,top+34, mx-50,top+28], '#efe6f5');
@@ -2571,23 +3658,24 @@ function backdrop(){
   for (let i = 0; i < 5; i++) g.fillRect(mx-23 + i*11, top-23, 4, 18);
   g.fillRect(mx-27, top-28, 54, 5);
   poly([mx-30,top-28, mx,top-43, mx+30,top-28], '#fff1c9');
-  ridge(2, 22, '#2f2c58', shift*1.3, 11);
+  }
+  ridge(2, 22, L.near, shift*1.3, 11);
   for (let i = 0; i < 5; i++){                                   // drifting clouds
     const x = ((i*127 + clock*(5 + i*2)) % (W+160)) - 80, y = hz*(0.34 + (i%3)*0.17);
-    const c = 'rgba(255,214,222,.28)';
+    const c = L.cloud;
     oval(x,y,38,9,c); oval(x+22,y-6,24,9,c); oval(x-24,y+3,26,7,c);
   }
   const sea = g.createLinearGradient(0,hz,0,H);
-  sea.addColorStop(0,'#b86a86'); sea.addColorStop(.12,'#3d5b93'); sea.addColorStop(1,'#0f3a5c');
+  sea.addColorStop(0,L.sea[0]); sea.addColorStop(.12,L.sea[1]); sea.addColorStop(1,L.sea[2]);
   g.fillStyle = sea; g.fillRect(-20,hz,W+40,H-hz+20);
   for (let i = 0; i < 16; i++){                                  // sun on the water
     const w = 12 + i*4 + Math.sin(clock*3 + i)*7;
-    g.fillStyle = `rgba(255,205,120,${0.4 - i*0.022})`;
+    g.fillStyle = `rgba(${L.glint},${0.4 - i*0.022})`;
     g.fillRect(sx - w/2 + Math.sin(clock*2 + i*2)*5, hz + 4 + i*i*0.9, w, 2);
   }
   for (let i = 0; i < 34; i++){
     const y = hz + 8 + (i*83 + clock*14 + (dist + roll)*3) % (H - hz), x = (i*149) % W + Math.sin(clock + i)*8;
-    line([x,y, x+8,y-3, x+16,y], 'rgba(180,225,255,.22)', 2);
+    line([x,y, x+8,y-3, x+16,y], L.wave, 2);
   }
 }
 function scenery(){                       // islands and triremes sliding past
@@ -2595,7 +3683,11 @@ function scenery(){                       // islands and triremes sliding past
     const z = ((i*17 - dist - roll) % 153 + 153) % 153 - 4;
     const side = i % 2 ? 1 : -1, p = proj(side*(1.9 + (i%3)*0.35), z), u = halfW()*p.s;
     const X = v => p.x + v*u, Y = v => p.y - v*u;
-    if (i % 3 === 0){                                            // ship
+    if (R && region() === 2){                                    // the Underworld: black spires and soul fires
+      poly([X(-.5),Y(0), X(-.25),Y(.55), X(-.12),Y(.2), X(.05),Y(.95 - (i%3)*.18), X(.22),Y(.22), X(.34),Y(.48), X(.5),Y(0)], '#14070a');
+      if (i % 2) fireUp(p.x + u*.05, Y(.95 - (i%3)*.18), u*.34, u*.16, i*11);
+      else circle(X(-.05), Y(.2), u*.09, '#7fd8ff');
+    } else if (i % 3 === 0){                                     // ship
       const bob = Math.sin(clock*2 + i)*.03;
       line([X(0),Y(.15+bob), X(0),Y(.8+bob)], '#4a3220', u*.04);
       poly([X(-.28),Y(.74+bob), X(.28),Y(.74+bob), X(.22),Y(.3+bob), X(-.22),Y(.3+bob)], '#f1e3c2');
@@ -2613,7 +3705,7 @@ function scenery(){                       // islands and triremes sliding past
   }
 }
 function boulder(it, z){
-  const x = it.lane ? 0.5 : -0.5, p = proj(x, z), u = halfW()*p.s;
+  const x = it.x === undefined ? (it.lane ? 0.5 : -0.5) : it.x, p = proj(x, z), u = halfW()*p.s;
   const fall = clamp((24 - z)/16, 0, 1), height = (1 - fall*fall)*halfW()*3*Math.max(p.s, 0.5);
   oval(p.x, p.y, u*(0.18 + fall*0.2), u*(0.05 + fall*0.06), 'rgba(160,20,30,.5)');
   if (z > 24){                                  // not falling yet: warning only
@@ -2656,8 +3748,8 @@ function draw(){
   scenery();
   if (storm) drawStormRoad();
   else {
-    quad(-1.1, 1.1, NEAR, end, '#c99316');
-    quad(-1.03, 1.03, NEAR, end, '#ded6c4');
+    quad(-1.1, 1.1, NEAR, end, land().edge);
+    quad(-1.03, 1.03, NEAR, end, land().road);
     for (let z = -((dist + roll) % 6); z < end; z += 6){
       quad(-1.03, 1.03, z, z + 3, 'rgba(255,255,255,.28)');
     }
@@ -2668,6 +3760,7 @@ function draw(){
 
   if (!storm && !B) for (const it of lv.items) if (it.op === 'bridge') drawGap(it);
   if (!storm && !B) drawMiniZone();
+  if (!storm && !B){ drawAim(); drawGroundMarks(); }
   const siege = piece('wall');
   if (siege) for (const v of siege.volleys) if (v.warned && !v.done) laneWarning(v.lane, 16);     // arrows incoming
   const bz = lv.bossZ - dist;
@@ -2681,25 +3774,39 @@ function draw(){
     if (state === 'battle' && B.sp) B.sp.back();
     drawBoss();
   }
-  for (let i = lv.items.length - 1; i >= 0; i--){          // far to near
-    const it = lv.items[i], z = it.z - dist;
+  const layer = [];                                        // far to near
+  for (const it of lv.items){
+    const z = it.z - dist;
     if (storm || it.used || z < -4) continue;
-    if (it.op === 'wall'){ if (!B) drawWall(it); continue; }
-    if (z > 60 || it.op === 'bridge') continue;
-    if (it.op === 'horde'){ for (let k = 29; k >= 0; k--){ const p = proj((k%6 - 2.5)*0.33, z + Math.floor(k/6)*1.7); monster(FOES[k%3], p.x, p.y, halfW()*0.25*p.s); }
-      const p = proj(0, z); if (z < 34) label('HORDE!', p.x, p.y - halfW()*0.55*p.s - 20, 24, '#ff8a8a'); continue; }
-    if (it.op === 'mini'){ drawPack(it, z); continue; }
-    if (it.op === 'enemy') pack(it, z); else if (it.op === 'rock') boulder(it, z); else gate(it, z);
+    if (it.op === 'wall'){ if (!B) layer.push([z, () => drawWall(it)]); continue; }
+    if (z > 60 || it.op === 'bridge' || it.op === 'trial') continue;
+    if (it.op === 'horde') layer.push([z, () => {
+      for (let k = 29; k >= 0; k--){ const p = proj((k%6 - 2.5)*0.33, z + Math.floor(k/6)*1.7); monster(FOES[k%3], p.x, p.y, halfW()*0.25*p.s); }
+      const p = proj(0, z); if (z < 34) label('HORDE!', p.x, p.y - halfW()*0.55*p.s - 20, 24, '#ff8a8a');
+    }]);
+    else if (it.op === 'mini') layer.push([z, () => drawPack(it, z)]);
+    else if (it.op === 'rock') layer.push([z, () => boulder(it, z)]);
   }
+  if (!storm){
+    for (const m of mobs) layer.push([m.z, () => drawMob(m)]);
+    for (const o of orbs) layer.push([o.z, () => drawOrb(o)]);
+    for (const e of fx) if (e.type === 'wave' || e.type === 'boom' || e.type === 'twister' || e.type === 'chariot') layer.push([e.z, () => drawFxItem(e)]);
+  }
+  layer.sort((a,b) => b[0] - a[0]);
+  const ahead = layer.filter(a => a[0] >= -0.2), passed = layer.filter(a => a[0] < -0.2);
+  for (const a of ahead) a[1]();
   const hand = handPos();
   for (const b of shots){
     const p = proj(b.x1, b.z1), ty = p.y - halfW()*0.22*p.s;
-    const width = 1.3 + tierOf(count)*0.4;                  // thicker bolts as power grows
+    const width = b.width || 1.6;                           // thicker bolts as power grows
     lightning(hand.x, hand.y, p.x, ty, width, b.seed);
     circle(p.x, ty, (4 + width*3)*Math.max(p.s, 0.4), 'rgba(190,235,255,.7)');
   }
   if (storm) drawStormAction();
-  if (count > 0){
+  if (!storm && !B) drawTrialBehind();
+  if (!storm && !B) drawDarts();
+  drawTide(false);
+  if (count > 0 || fate){
     const fall = fate && fate.why === 'fell' ? fate.t : 0;
     const lift = flight ? Math.sin(Math.PI*clamp(flight.t/flight.dur, 0, 1))*H*0.23 : 0;
     drawBursts();
@@ -2715,11 +3822,16 @@ function draw(){
     if (fall < 1.1){
       g.save();
       if (lift) g.translate(0, -lift);
+      if (tide) g.translate(0, -tideLift());
       if (fall){ const q = proj(px, 0); g.globalAlpha = clamp(1.1 - fall, 0, 1); g.translate(q.x, q.y + fall*fall*H*0.45); g.rotate(fall*2.4); g.scale(1 - fall*0.5, 1 - fall*0.5); g.translate(-q.x, -q.y); }
       zeus();
       g.restore();
+      if (!lift && !tide && !fall){ drawBoonAura(); drawHealthUnder(); }
     }
   }
+  drawTide(true);
+  for (const a of passed) a[1]();
+  if (!storm) drawFxOver();
   if (B) drawHazards();
   if (B) drawFightExtras();
   cineDarkness();
@@ -2735,11 +3847,10 @@ function draw(){
   drawSmite();
   if (flashT > 0){ g.fillStyle = `rgba(235,248,255,${flashT*(calm ? 0.4 : 1.7)})`; g.fillRect(0,0,W,H); }
   drawRescue();
-  label('Level ' + level, W/2, 26, 22);
-  drawFaithMeter();
-  muteButton();
-  if (banner){ label(banner.text, W/2, H*0.34, 28, '#ffd23f'); label(banner.sub, W/2, H*0.34 + 32, 15); }
+  if (banner && !overlay){ label(banner.text, W/2, H*0.34, Math.min(28, W/14), '#ffd23f'); label(banner.sub, W/2, H*0.34 + 32, 15); }
   if (hurtT > 0){ g.fillStyle = `rgba(220,20,30,${hurtT*0.8})`; g.fillRect(0,0,W,H); }
+  if (state !== 'ready'){ drawRunHud(); drawFaithMeter(); }
+  muteButton();
   if (B){                                             // boss health
     g.fillStyle = 'rgba(0,0,0,.5)'; g.fillRect(W*0.1, 44, W*0.8, 16);
     g.fillStyle = B.rage ? '#ff7a1f' : '#d8343a'; g.fillRect(W*0.1, 44, W*0.8*foe/lv.boss, 16);
@@ -2750,21 +3861,24 @@ function draw(){
     label('STAGGER', W*0.25 - 36, 68, 10, '#ffe98a');
     if (state === 'battle' && !cine && B.msgT > 0) label(B.msg, W/2, H*0.17, 28, '#ffd23f');
   } else if (storm) stormHud();
-  else {
-    const prog = clamp(dist / (lv.bossZ - 14), 0, 1);
-    g.fillStyle = 'rgba(0,0,0,.35)'; g.fillRect(W*0.2, 44, W*0.6, 8);
-    g.fillStyle = '#ffd23f'; g.fillRect(W*0.2, 44, W*0.6*prog, 8);
-  }
+  else if (state === 'run') drawRegionBar();
 
-  if (!B && !storm){ drawMiniCue(); drawPieceCue(); }
+  if (!B && !storm){ drawHint(); drawMiniCue(); drawPieceCue(); drawTrialFront(); }
   drawSmiteButton();
   drawVerdict();
   cineTitle();
-  if (state === 'ready') panel('WRATH OF ZEUS', ['Drag left and right to steer','Zap harpies for Faith, then SMITE','Dodge boulders, mind the math ⚠','Flick packs off the bridge on green','Use your storm to cross and smash','Turn your sound up 🔊',`Then fight ${bossName()}: dodge the red!`], 'Tap to start');
-  if (state === 'won' && !cine) panel('VICTORY!', [`${bossName()} has been defeated`, `${count} power to spare`], 'Tap for level ' + (level+1));
-  if (state === 'lost' && fate){ if (fate.t > 0.9) panel(fate.why === 'fell' ? 'ZEUS FELL' : 'SMASHED!', [fate.why === 'fell' ? 'Swipe up when the arrows turn green' : 'Double tap the weak spot on the wall'], 'Tap to retry'); }
-  else if (state === 'lost') panel(S && S.overrun ? 'OVERRUN!' : 'ZEUS HAS FALLEN', [B ? `${bossName()} had ${foe} health left` : S && S.overrun ? 'The horde dragged Zeus down' : 'Your power ran out'], 'Tap to retry');
-  if (state === 'ready' && level > 1) label('Start over from level 1', W/2, H - 28, 16);
+  if (state === 'ready'){
+    let best = 0; try { best = parseInt(localStorage.getItem('woz-best'), 10) || 0; } catch(e){}
+    panel('WRATH OF ZEUS', ['Drag to move. Zeus fires on his own.','Grab essence, then pick a boon','Flick across shields. Tap archers.','Zap harpies for Faith, then SMITE','Swipe up at gaps, double tap walls','One life. How far can you get?','Turn your sound up 🔊',
+      ...(best ? ['Your best: ' + clockText(best)] : [])], 'Tap to start');
+  }
+  if (state === 'won' && !cine) panel('VICTORY!', [`${bossName()} has been defeated`, `Ahead: ${REGIONS[level % REGIONS.length]}`, 'A golden boon awaits'], 'Tap to continue');
+  if (state === 'lost' && (!fate || fate.t > 0.9) && R.result){
+    const o = R.result, title = fate ? 'POSEIDON LET YOU SINK' : S && S.overrun ? 'OVERRUN!' : 'ZEUS HAS FALLEN';
+    panel(title, [R.deathBy || '', `Survived ${clockText(R.total)}  •  ${R.bosses} boss${R.bosses === 1 ? '' : 'es'}`, `${R.kills} monsters slain`,
+      o.record ? 'A NEW BEST RUN!' : `Best run: ${clockText(o.best)}`, `Drachmas +${o.earned}  (${o.total} saved)`], 'Tap to run again');
+  }
+  if (overlay){ if (overlay.type === 'pick') drawPick(); else drawPause(); muteButton(); }
 }
 function panel(title, lines, action){
   const w = Math.min(W - 24, 340), h = 130 + lines.length*26, x = (W-w)/2, y = H*0.26;

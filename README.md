@@ -2,6 +2,12 @@
 
 A one-file browser game: `index.html` plus the recordings in `sfx/`. Serve the folder over http (for example `python3 -m http.server`) so the sounds load.
 
+## The endless run
+One life, one continuous run. Zeus fires on his own; steer to aim, dodge and collect essence, then pick one of three boons. A boss arrives every few minutes and the land changes behind it.
+
+- `endless` branch: this version
+- `classic-levels` branch: the earlier level-by-level game with math gates
+
 ## Sound credits
 All recordings are CC0 (public domain):
 - [VSCO 2 Community Edition](https://github.com/sgossner/VSCO-2-CE) orchestral samples
