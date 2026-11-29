@@ -942,6 +942,7 @@ addEventListener('keydown', e => {
 const clamp = (v,a,b) => Math.max(a, Math.min(b, v));
 
 /* ================= the endless run ================= */
+const JOG = 3.8, MELEE_Z = 1.0;                  // road speed in a fight, and where monsters plant to swing
 const AIM = 0.34, BOLT_RANGE = 17, BOLT_EVERY = 0.34, SPAWN_Z = 36;
 const REGIONS = ['OLYMPUS', 'THE AEGEAN', 'THE UNDERWORLD'];
 const region = () => (level - 1) % REGIONS.length;
@@ -987,7 +988,7 @@ const essenceNeed = n => Math.round(6 + n*3 + n*n*0.12);
 
 function freshRun(){
   return {t:0, total:0, kills:0, bosses:0, essence:0, picks:0, owed:[], boons:{}, cd:{}, aegisT:0, fleeceUsed:false,
-          spawnT:1.2, harpyT:20, rockT:14, phase:null, plan:null, step:0, seen:{}, deathBy:''};
+          ground:3.8, spawnT:1.2, harpyT:20, rockT:14, phase:null, plan:null, step:0, seen:{}, deathBy:''};
 }
 function newWorld(){
   R = freshRun(); mobs = []; orbs = []; darts = []; fx = []; overlay = null; tide = null; hint = null;
@@ -1122,17 +1123,17 @@ function drawTide(front){
 
 /* ---------- monsters ---------- */
 const MOB = {
-  grunt: {hp:18, spd:5.2, size:0.30, hit:7,  drop:1, reach:0.27},
-  swarm: {hp:5,  spd:6.6, size:0.15, hit:2,  drop:0.34, reach:0.2},
-  brute: {hp:70, spd:3.8, size:0.52, hit:18, drop:6, reach:0.36},
-  archer:{hp:22, spd:6.0, size:0.34, hit:12, drop:3, reach:0.3},
+  grunt: {hp:18, spd:6.4, size:0.30, hit:6,  drop:1, reach:0.27},
+  swarm: {hp:5,  spd:7.8, size:0.15, hit:2,  drop:0.34, reach:0.2},
+  brute: {hp:70, spd:5.0, size:0.52, hit:14, drop:6, reach:0.36},
+  archer:{hp:22, spd:6.8, size:0.34, hit:12, drop:3, reach:0.3},
   flyer: {hp:14, spd:6.0, size:0.30, hit:12, drop:2, reach:0.3}
 };
 const HINTS = {
-  grunt:  ['STEER TO AIM', 'Zeus fires on his own. Grab the essence!'],
+  grunt:  ['STEER TO AIM', 'Zeus fires on his own. Cut them down!'],
   swarm:  ['SWARM!', 'Sweep your lightning across them'],
   archer: ['SKELETON ARCHER!', 'Tap it before it fires'],
-  brute:  ['SHIELDED BRUTE!', 'Flick your finger across it to break the shield'],
+  brute:  ['SHIELDED BRUTE!', 'Flick across it to break its shield'],
   flyer:  ['HARPY ATTACK!', 'Tap it, or move off the red mark']
 };
 const hpScale = () => 1 + 0.7*(level - 1) + R.total/330;
@@ -1208,6 +1209,27 @@ function petrify_all(range, secs){
   for (const m of mobs) if (!m.dead && m.z > -1 && m.z < range && m.charm <= 0){ m.stone = secs; m.shield = false; m.dive = null; }
   Sound.crumble(); shake = Math.max(shake, 8);
 }
+// they plant themselves beside him and swing until one side falls; step away during the wind-up to dodge
+function engage(m){
+  m.engaged = true; m.side = m.x < px ? -1 : 1; m.off = m.kind === 'brute' ? rand(0.46, 0.52) : rand(0.3, 0.38); m.wind = 0; m.swing = 0;
+}
+function melee(m, d, dt, slow){
+  const brute = m.kind === 'brute';
+  m.z += (MELEE_Z - m.z)*Math.min(1, dt*8);
+  m.swing = Math.max(0, m.swing - dt);
+  if (m.wind <= 0){                                           // free to move: keep after him
+    const pace = (brute ? 0.55 : 0.9)*slow*dt;
+    m.x += clamp(clamp(px + m.side*m.off, -0.95, 0.95) - m.x, -pace, pace);
+  }
+  if (m.wind < 0) m.wind = Math.min(0, m.wind + dt*slow);     // recovering from the last swing
+  else if (m.wind > 0 || Math.abs(m.x - px) < m.off + 0.1) m.wind += dt*slow/(brute ? 0.8 : 0.55);
+  if (m.wind < 1) return;
+  m.wind = brute ? -0.9 : -0.8; m.swing = 0.2;
+  if (Math.abs(m.x - px) >= m.off + 0.14){ Sound.whoosh(); return; }        // he stepped out of reach
+  damage(d.hit*hitScale(), brute ? 'A brute pounded you down' : 'The horde cut you down');
+  const p = proj(px, 0.4);
+  emit(p.x, p.y - zeusSize()*0.65, brute ? 26 : 12, {area:20, spread:280, up:300, life:.6, size:brute ? 8 : 6, colors:['#c32c3c','#ffd23f','#fff'], floor:p.y});
+}
 function updateMobs(dt){
   const slow = slowMul(), fast = 1 + 0.06*(level - 1);
   for (const m of mobs){
@@ -1215,12 +1237,12 @@ function updateMobs(dt){
     const d = MOB[m.kind];
     m.t += dt; m.flinch = Math.max(0, m.flinch - dt); m.clink = Math.max(0, (m.clink || 0) - dt);
     if (m.charm > 0){                                        // switched sides: charges back up the road
-      m.charm -= dt; m.z += 7*dt;
+      m.charm -= dt; m.z += 7*dt; m.engaged = false;
       for (const o of mobs) if (o !== m && !o.dead && o.charm <= 0 && Math.abs(o.x - m.x) < 0.3 && Math.abs(o.z - m.z) < 1.6) hitMob(o, 40*dt*dmgMul(), 'charm');
       if (m.charm <= 0 || m.z > 34){ m.dead = true; dropEssence(px, 3, d.drop); }
       continue;
     }
-    if (m.stone > 0){ m.stone -= dt; m.z -= runSpeed(level)*0.35*dt; }       // a statue just slides toward you
+    if (m.stone > 0){ m.stone -= dt; m.z -= R.ground*dt; m.engaged = false; }   // a statue is left on the road
     else if (m.kind === 'archer'){
       if (m.z > 20 || m.shots <= 0){ m.z -= d.spd*slow*dt; }
       else {
@@ -1248,15 +1270,19 @@ function updateMobs(dt){
           }
         }
       }
+    } else if (m.engaged){
+      melee(m, d, dt, slow);
+      if (state === 'lost') return;
     } else {
       m.z -= d.spd*slow*fast*dt;
-      if (m.z < 22) m.x += clamp(px - m.x, -1, 1)*(m.kind === 'swarm' ? 0.5 : m.kind === 'brute' ? 0.3 : 0.22)*slow*dt;
+      if (m.z < 22) m.x += clamp(px - m.x, -1, 1)*(m.kind === 'swarm' ? 0.5 : m.kind === 'brute' ? 0.4 : 0.34)*slow*dt;
       if (m.kind === 'swarm') m.x = clamp(m.x + Math.sin(m.t*7)*0.25*dt, -0.9, 0.9);
+      if ((m.kind === 'grunt' || m.kind === 'brute') && m.z <= 1.3 && m.z > -0.5) engage(m);
     }
-    if (!m.dead && m.z <= 0.8){
+    if (!m.dead && !m.engaged && m.z <= 0.8){
       if (!m.passed && Math.abs(m.x - px) < d.reach){
         if (m.stone > 0) killMob(m);
-        else { damage(d.hit*hitScale(), m.kind === 'brute' ? 'A brute ran you down' : m.kind === 'swarm' ? 'The swarm overwhelmed you' : 'The horde dragged you down'); m.dead = true;
+        else { damage(d.hit*hitScale(), m.kind === 'swarm' ? 'The swarm overwhelmed you' : 'The horde dragged you down'); m.dead = true;
           const p = proj(px, 0.3); emit(p.x, p.y - 30, 14, {spread:220, up:260, life:.6, size:6, colors:['#c32c3c','#ffd23f','#fff'], floor:p.y}); }
         if (state === 'lost') return;
       }
@@ -1333,7 +1359,7 @@ function shoot(dt){
   if (state === 'run'){
     let best = 1e9;
     for (const m of mobs){
-      if (m.dead || m.charm > 0 || m.z <= 0 || m.z > BOLT_RANGE || Math.abs(m.x - px) > AIM*(split ? 1.8 : 1)) continue;
+      if (m.dead || m.charm > 0 || m.z <= 0 || m.z > BOLT_RANGE || Math.abs(m.x - px) > (m.engaged ? 0.6 : AIM*(split ? 1.8 : 1))) continue;
       if (m.kind === 'flyer' && !m.dive) continue;
       const score = m.z + (m.shield ? 30 : 0);
       if (score < best){ best = score; target = m; }
@@ -1456,7 +1482,7 @@ function updateFx(dt){
     e.t += dt;
     if (e.type === 'wave'){
       e.z = e.t/e.dur*30;
-      for (const m of foesNear(m => m.z <= e.z && !e.hit.has(m))){ e.hit.add(m); if (m.kind !== 'brute') m.z += 3; hitMob(m, e.power, 'tide'); }
+      for (const m of foesNear(m => m.z <= e.z && !e.hit.has(m))){ e.hit.add(m); if (m.kind !== 'brute'){ m.z += 3; m.engaged = false; } hitMob(m, e.power, 'tide'); }
     } else if (e.type === 'chariot'){
       e.z = e.t/e.dur*32;
       for (const m of foesNear(m => m.z <= e.z && Math.abs(m.x - e.x) < 0.55 && !e.hit.has(m))){ e.hit.add(m); hitMob(m, 90*dmgMul(), 'smite'); }
@@ -1628,8 +1654,11 @@ function beginPhase(p){
   const v = runSpeed(level), P = R.phase = {...p, t:0, item:null};
   if (p.type === 'fight' || p.type === 'rocks') return;
   harpies = [];
-  for (const m of mobs) if (m.z > 6) m.dead = true;
-  mobs = mobs.filter(m => !m.dead); darts = [];
+  for (const m of mobs){                                    // stragglers are blown off the road
+    const p = proj(m.x, m.z);
+    if (p.y > 0) emit(p.x, p.y - 20, 8, {spread:200, up:260, life:.6, size:4, colors:ELECTRIC, shape:'spark', floor:p.y});
+  }
+  mobs = []; darts = [];
   const add = it => { lv.items.push(it); P.item = it; };
   if (p.type === 'bridge') add({z: dist + v*2.6, lane:0, op:'bridge'});
   if (p.type === 'wall'){
@@ -1661,7 +1690,7 @@ function director(dt){
         R.spawnT = Math.max(0.9, 2.7 - R.total/170 - 0.22*(level - 1))*rand(0.85, 1.15);
       }
       if (level > 1 || R.step > 1) if ((R.rockT -= dt) <= 0){ addRock(); R.rockT = rand(7, 13) - Math.min(4, level - 1); }
-    } else if (P.t > P.dur + 3.2 || !mobs.length) nextPhase();
+    } else if (!mobs.length || P.t > P.dur + 7) nextPhase();
   } else if (P.type === 'rocks'){
     if (P.t >= (P.next || 0.2) && P.t < 6){ addRock(); P.next = P.t + Math.max(0.55, 0.95 - 0.1*level); if (Math.random() < 0.5) dropEssence(rand(-.7,.7), 22, 1); }
     if (P.t > 8) nextPhase();
@@ -1689,8 +1718,13 @@ function continueRun(){                          // past the boss, on into the n
 }
 function updateRun(dt){
   R.t += dt; R.total += dt;
-  dist += runSpeed(level)*dt;
   director(dt);
+  // he sprints into the set pieces and the boss, and slows to a jog to fight
+  const v = runSpeed(level), sprint = flight || lv.bossZ < Infinity || lv.items.some(it =>
+    it.op === 'bridge' ? dist < it.z + v*GAP_TIME + 2 : it.op === 'wall' ? dist < it.z + 6 : it.op === 'trial' && !it.done);
+  R.ground += ((sprint ? v : JOG) - R.ground)*Math.min(1, dt*3.5);
+  dist += R.ground*dt;
+  for (const it of lv.items) if (it.op === 'rock' || it.op === 'mini' || it.op === 'horde') it.z -= (v - R.ground)*dt;    // these come at him
   for (const it of lv.items){
     const z = it.z - dist;
     if (it.op === 'rock'){
@@ -1733,6 +1767,9 @@ function drawMob(m){
   const p = proj(m.x, m.z), u = halfW()*MOB[m.kind].size*p.s;
   if (p.s <= 0) return;
   const bob = Math.abs(Math.sin(m.t*(m.kind === 'swarm' ? 13 : 9)))*u*0.12, x = p.x + (m.flinch > 0 ? rand(-2,2) : 0), y = p.y - (m.stone > 0 ? 0 : bob);
+  const fighting = m.engaged && m.stone <= 0;
+  const lean = !fighting ? 0 : m.swing > 0 ? -m.side*0.55*(m.swing/0.2) : m.wind > 0 ? m.side*0.3*m.wind : 0;
+  g.save(); g.translate(x, y); g.rotate(lean); g.translate(-x, -y);
   if (m.stone > 0) statue(x, y, u*(m.kind === 'swarm' ? 1.3 : 1));
   else if (m.kind === 'grunt') monster(m.face, x, y, u);
   else if (m.kind === 'brute'){
@@ -1769,6 +1806,12 @@ function drawMob(m){
     const q = screenOf(m);
     harpyShape(q.x, q.y + q.u*0.55, Math.max(26, q.u*1.2), '#c33a4a', '#6a1a2a');
     if (!m.dive) label('TAP!', q.x, q.y - Math.max(26, q.u*1.2)*0.9 - 6, 14, '#ffd23f');
+  }
+  g.restore();
+  if (fighting && m.wind > 0) label('!', x, y - u*1.5 - 8, 22 + m.wind*12, '#ff4a4a');
+  if (fighting && m.swing > 0){                              // the slash
+    g.strokeStyle = `rgba(255,255,255,${m.swing*5})`; g.lineWidth = 6;
+    g.beginPath(); g.arc(x - m.side*u*0.2, y - u*0.65, u*0.8, m.side > 0 ? 2.2 : -0.9, m.side > 0 ? 4.1 : 1.0); g.stroke();
   }
   if (m.charm > 0) label('💗', x, y - u*1.45, 16);
   if (m.kind === 'brute' && m.hp < m.max){ g.fillStyle = 'rgba(0,0,0,.55)'; g.fillRect(x - u*.4, y - u*1.4, u*.8, 5); g.fillStyle = '#ff5a5a'; g.fillRect(x - u*.4, y - u*1.4, u*.8*m.hp/m.max, 5); }
