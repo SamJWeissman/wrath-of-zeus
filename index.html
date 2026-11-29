@@ -1040,7 +1040,7 @@ function damage(n, why){
 }
 function heal(n){ count = Math.min(HPMAX, count + n); }
 
-/* ---------- Poseidon: a fall or a crash costs dearly, but need not end it ---------- */
+/* ---------- rescues: Poseidon catches a fall, Athena breaks a crash. Both cost dearly ---------- */
 const POSEIDON_COST = 35, TIDE_TIME = 1.9;
 function poseidon(why, it){
   const spare = lvl('fleece') && !R.fleeceUsed;
@@ -1050,26 +1050,56 @@ function poseidon(why, it){
   if (count <= 0){ count = 0; lethal(); }
   tide = {t:0, why, it, moved:false};
   mobs = []; darts = []; harpies = [];
-  hurtT = 0.4; shake = 20; Sound.hurt(); Sound.whoosh(); Sound.rain(true);
+  hurtT = 0.4; shake = 20; Sound.hurt();
+  if (why === 'fell'){ Sound.whoosh(); Sound.rain(true); } else { Sound.clang(); Sound.charge(0.6); }
   return true;
 }
 function updateTide(dt){
   const a = tide; a.t += dt;
-  if (!a.moved && a.t >= 0.6){                       // the wave takes him over the obstacle
+  if (!a.moved && a.t >= 0.6){                       // the god gets him past the obstacle
     a.moved = true; Sound.boom(); Sound.farThunder(); shake = 26;
     if (a.why === 'fell') dist = Math.max(dist, a.it.z + runSpeed(level)*GAP_TIME + 2);
-    else { a.it.done = false; blowWall(a.it); dist = Math.max(dist, a.it.z + 2); banner = null; }
+    else { a.it.done = false; blowWall(a.it); dist = Math.max(dist, a.it.z + 2); banner = null; Sound.clang(); }
   }
   if (a.t >= TIDE_TIME){ tide = null; Sound.rain(false); Sound.boom(); blast(0.5); }
 }
 function tideLift(){                                // how far above (or below) the road Zeus is
   const t = tide.t;
+  if (tide.why === 'crash') return t < 0.45 ? -H*0.05*Math.sin(t/0.45*Math.PI/2) : t < 0.7 ? -H*0.05*(1 - (t - 0.45)/0.25) : 0;   // reels back, then charges
   if (t < 0.45) return -H*0.2*(t/0.45)*(t/0.45);
   if (t < 1.2){ const k = (t - 0.45)/0.75; return -H*0.2 + H*0.46*Math.sin(k*Math.PI/2); }
   const k = (t - 1.2)/(TIDE_TIME - 1.2); return H*0.26*(1 - k*k);
 }
+function drawAthena(front){                       // her great shield, the owl on its face, rams the wall
+  const t = tide.t, q = proj(px, 0), u = zeusSize();
+  if (front){
+    label('ATHENA SAVES YOU!', W/2, H*0.24, Math.min(30, W/13), '#ffe14a');
+    label('-' + POSEIDON_COST + ' health', W/2, H*0.24 + 30, 18, '#ff9a9a');
+    return;
+  }
+  const grow = clamp(t/0.4, 0, 1), ram = clamp((t - 0.42)/0.18, 0, 1), fade = clamp((1.25 - t)/0.5, 0, 1);
+  if (fade <= 0) return;
+  const r = W*0.27*grow*(1 - 0.3*ram), x = q.x + (W/2 - q.x)*ram, y = q.y - u*1.25 - H*0.13*ram;
+  g.save();
+  g.globalAlpha = fade;
+  circle(x, y, r*1.45, 'rgba(255,225,120,.22)');
+  for (let i = 0; i < 12; i++){                              // rays of light
+    const a = i*Math.PI/6 + clock*0.8;
+    line([x + Math.cos(a)*r*1.12, y + Math.sin(a)*r*1.12, x + Math.cos(a)*r*(1.45 + (i % 2)*0.25), y + Math.sin(a)*r*(1.45 + (i % 2)*0.25)], '#ffe14a', 4);
+  }
+  circle(x, y, r, '#e8b52e'); circle(x, y, r*0.86, '#8a5a24'); circle(x, y, r*0.76, '#c99316');
+  for (let i = 0; i < 16; i++) circle(x + Math.cos(i*Math.PI/8)*r*0.93, y + Math.sin(i*Math.PI/8)*r*0.93, r*0.035, '#fff2b0');
+  for (const d of [-1,1]){
+    poly([x + d*r*0.12, y - r*0.34, x + d*r*0.62, y - r*0.66, x + d*r*0.52, y - r*0.18], '#fff2b0');     // ear tufts
+    circle(x + d*r*0.28, y - r*0.14, r*0.25, '#fff2b0'); circle(x + d*r*0.28, y - r*0.14, r*0.16, '#ff9a1f'); circle(x + d*r*0.28, y - r*0.14, r*0.08, '#2a1a08');
+  }
+  poly([x - r*0.1, y + r*0.04, x + r*0.1, y + r*0.04, x, y + r*0.3], '#fff2b0');                           // beak
+  for (let i = -2; i <= 2; i++) line([x + i*r*0.17 - r*0.07, y + r*0.4, x + i*r*0.17, y + r*0.52, x + i*r*0.17 + r*0.07, y + r*0.4], '#fff2b0', Math.max(2, r*0.035));
+  g.restore();
+}
 function drawTide(front){
   if (!tide) return;
+  if (tide.why === 'crash'){ drawAthena(front); return; }
   const t = tide.t, q = proj(px, 0);
   const rise = clamp(t < 1.2 ? (t - 0.1)/0.6 : (TIDE_TIME - t)/0.6, 0, 1);
   if (rise <= 0) return;
@@ -3874,7 +3904,7 @@ function draw(){
   }
   if (state === 'won' && !cine) panel('VICTORY!', [`${bossName()} has been defeated`, `Ahead: ${REGIONS[level % REGIONS.length]}`, 'A golden boon awaits'], 'Tap to continue');
   if (state === 'lost' && (!fate || fate.t > 0.9) && R.result){
-    const o = R.result, title = fate ? 'POSEIDON LET YOU SINK' : S && S.overrun ? 'OVERRUN!' : 'ZEUS HAS FALLEN';
+    const o = R.result, title = fate ? (fate.why === 'fell' ? 'POSEIDON LET YOU SINK' : 'ATHENA LOOKED AWAY') : S && S.overrun ? 'OVERRUN!' : 'ZEUS HAS FALLEN';
     panel(title, [R.deathBy || '', `Survived ${clockText(R.total)}  •  ${R.bosses} boss${R.bosses === 1 ? '' : 'es'}`, `${R.kills} monsters slain`,
       o.record ? 'A NEW BEST RUN!' : `Best run: ${clockText(o.best)}`, `Drachmas +${o.earned}  (${o.total} saved)`], 'Tap to run again');
   }
