@@ -457,8 +457,17 @@ function stormRelease(id){
 }
 function syncClock(){
   if (!Sound.running() || S.t0 === null) return;
-  const ac = Sound.ctx();
-  S.t = ac.currentTime - (ac.outputLatency || ac.baseLatency || 0) - S.t0;
+  S.t = Sound.ctx().currentTime - S.lag - S.t0;
+}
+// some phones report sound as running while its clock stands still
+function audioClockMoving(dt){
+  if (!Sound.running()) return false;
+  const ac = Sound.ctx(), now = ac.currentTime;
+  S.stall = now === S.seen ? (S.stall || 0) + dt : 0;
+  S.seen = now;
+  if (S.stall < 0.25) return true;
+  if (!S.kicked){ S.kicked = true; ac.suspend().then(() => ac.resume()).catch(()=>{}); }     // try to wake the sound
+  return false;
 }
 function updateStorm(dt){
   for (const p of pops) p.t += dt;
@@ -468,12 +477,13 @@ function updateStorm(dt){
   S.bolts = S.bolts.filter(b => b.t < 0.22);
   if (S.finale){ roll += NOTE_SPEED*dt; return; }
   // follow the audio clock so strikes stay on the beat
-  if (Sound.running()){
-    const ac = Sound.ctx(), lag = ac.outputLatency || ac.baseLatency || 0;
-    if (S.t0 === null) S.t0 = ac.currentTime - lag - S.t;
+  if (audioClockMoving(dt)){
+    const ac = Sound.ctx();
+    if (S.lag === undefined) S.lag = clamp(ac.outputLatency || ac.baseLatency || 0, 0, 0.3);    // read once; it can jump around
+    if (S.t0 === null) S.t0 = ac.currentTime - S.lag - S.t;
     syncClock();
-    while (S.ev < S.events.length && S.events[S.ev].t <= S.t + lag + 0.12){
-      const e = S.events[S.ev++], wait = e.t - (S.t + lag);
+    while (S.ev < S.events.length && S.events[S.ev].t <= S.t + S.lag + 0.12){
+      const e = S.events[S.ev++], wait = e.t - (S.t + S.lag);
       if (wait > -0.1) Sound.later(e.s, wait, e.a);
     }
   } else { S.t += dt; S.t0 = null; }
@@ -3962,12 +3972,19 @@ function panel(title, lines, action){
   label(action, W/2, y+h-30, 22, '#8dff8a');
 }
 
-let last = performance.now();
+let last = performance.now(), oops = null, hiccups = 0;
 function frame(now){
   let dt = Math.min(0.05, (now - last)/1000); last = now;
   if (freeze > 0){ freeze -= dt; dt *= 0.06; }
-  update(dt); draw();
-  requestAnimationFrame(frame);
+  requestAnimationFrame(frame);                                 // asked for first, so an error can't stop the game
+  try { update(dt); draw(); hiccups = 0; }
+  catch (err){
+    console.error(err);
+    resize();                                                   // clears any half-finished drawing state
+    oops = {text:String(err && err.message || err).slice(0, 60), until:now + 8000};
+    if (++hiccups > 20 && state === 'storm'){ state = 'run'; S = null; zeusZ = 0; Sound.rain(false); hiccups = 0; }
+  }
+  if (oops && now < oops.until) text('glitch: ' + oops.text, 8, H - 62, 11, '#ff9a9a');
 }
 requestAnimationFrame(frame);
 </script>
