@@ -257,7 +257,7 @@ function rng(seed){
 const HPMAX = 100;
 const runSpeed = L => 16 + Math.min(L, 10)*0.5;
 // which world challenges a level gets: one new one each level from 2 to 5, then a random mix
-const TRIAL_TIME = {talos:4.6, birds:4.6, idols:3.8, boulder:4.0};
+const TRIAL_TIME = {talos:4.6, birds:4.6, idols:4.2, boulder:4.0};
 const trialTime = (kind, level) => TRIAL_TIME[kind]*Math.max(0.76, 1 - 0.03*Math.max(0, level - 5));
 const GAP_TIME = 1.1;                                                 // how long the gap takes to cross
 const bossHealth = level => Math.round(3200*(1 + 0.75*(level - 1)));
@@ -267,8 +267,9 @@ let level = 1, lv, dist, count, px, tx, state, pops, clock = 0, foe;
 let R, mobs = [], orbs = [], darts = [], fx = [], overlay = null, tide = null, hint = null;
 let shots;
 // each move is explained once, ever, with the game stopped; "tips" brings back on-screen text during play
-let lessons = [], learned = new Set(), tips = false;
-try { learned = new Set(JSON.parse(localStorage.getItem('woz-learned') || '[]')); tips = localStorage.getItem('woz-tips') === '1'; } catch(e){}
+let lessons = [], learned = new Set(), tips = false, tutorials = true;
+try { learned = new Set(JSON.parse(localStorage.getItem('woz-learned') || '[]')); tips = localStorage.getItem('woz-tips') === '1';
+      tutorials = localStorage.getItem('woz-tutorials') !== '0'; } catch(e){}
 let B = null, hurtT = 0, endedAt = 0;
 let parts = [], bodies = [], shake = 0, celebrated = false;
 function reset(next){
@@ -824,6 +825,7 @@ cv.addEventListener('pointerdown', e => {
   e.preventDefault();
   const x = e.clientX, y = e.clientY;
   if (Math.hypot(x - (W - 28), y - 24) < 19){ Sound.unlock(); Sound.toggle(); return; }
+  if (inBox(x, y, tutBox())){ Sound.unlock(); toggleTutorials(); return; }
   if (overlay){ overlayDown(e); return; }
   if (canPause() && Math.hypot(x - pauseButtonAt().x, y - pauseButtonAt().y) < 21){ pause(); return; }
   if (cine) return;                                // let the moment play
@@ -1619,14 +1621,27 @@ const tipsBox = () => ({x:W/2 - 90, y:H - 138, w:180, h:44});
 const inBox = (x, y, q) => x >= q.x && x <= q.x + q.w && y >= q.y && y <= q.y + q.h;
 function toggleTips(){
   tips = !tips;
-  if (tips) learned.clear();                            // see the cards again too
-  try { localStorage.setItem('woz-tips', tips ? '1' : '0'); localStorage.setItem('woz-learned', JSON.stringify([...learned])); } catch(e){}
+  try { localStorage.setItem('woz-tips', tips ? '1' : '0'); } catch(e){}
+}
+// the how-to cards' own switch, on screen at all times
+const tutBox = () => ({x:W - 98, y:62, w:92, h:27});
+function toggleTutorials(){
+  tutorials = !tutorials;
+  if (tutorials) learned.clear();                       // back on: show each move once more
+  else { lessons = []; if (overlay && overlay.type === 'lesson') overlay = null; }
+  try { localStorage.setItem('woz-tutorials', tutorials ? '1' : '0'); localStorage.setItem('woz-learned', JSON.stringify([...learned])); } catch(e){}
+}
+function tutButton(){
+  const q = tutBox();
+  g.fillStyle = 'rgba(0,0,0,.55)'; g.fillRect(q.x, q.y, q.w, q.h);
+  g.strokeStyle = tutorials ? '#9fe4ff' : '#8a8f9e'; g.lineWidth = 1.5; g.strokeRect(q.x, q.y, q.w, q.h);
+  label('Tutorials: ' + (tutorials ? 'ON' : 'OFF'), q.x + q.w/2, q.y + q.h/2 + 1, 12, tutorials ? '#9fe4ff' : '#b9bdc9');
 }
 /* ---------- first-time cards ---------- */
 const LESSONS = {
   talos:   ['TALOS',            'Hold him. Let go in the green ring.', 'hold'],
   birds:   ['MAN-EATING BIRDS', 'Draw fast circles.',                  'circle'],
-  idols:   ['CURSED IDOLS',     'Swipe through every one.',            'path'],
+  idols:   ['CURSED IDOLS',     'Trace the bolt without lifting.',            'path'],
   boulder: ["TITAN'S BOULDER",  'Tap it as fast as you can.',          'mash'],
   bridge:  ['CRUMBLING BRIDGE', 'Swipe up when it turns green.',       'up'],
   wall:    ['FORTRESS',         'Dodge arrows. Double tap the glow.',  'double'],
@@ -1647,7 +1662,7 @@ const LESSONS = {
   'sp-Hades':   ['LOST SOULS',  'Swipe through them.',                 'across'],
   'sp-Kronos':  ['TIME STOP',   'Dodge each blade as it wakes.',       'dodge']
 };
-function teach(key){ if (LESSONS[key] && !learned.has(key) && !lessons.includes(key)) lessons.push(key); }
+function teach(key){ if (tutorials && LESSONS[key] && !learned.has(key) && !lessons.includes(key)) lessons.push(key); }
 function openLesson(){
   overlay = {type:'lesson', key:lessons.shift(), at:performance.now()};
   dragId = null; dragX = null; hint = null; flick = []; shake = 0; pending = null;
@@ -1672,9 +1687,9 @@ function demo(kind, cx, cy){
     for (let i = 8; i >= 1; i--) circle(cx + Math.cos(a - i*0.28)*54, cy + Math.sin(a - i*0.28)*54, 11 - i, 'rgba(255,255,255,.35)');
     finger(cx + Math.cos(a)*54, cy + Math.sin(a)*54, true);
   } else if (kind === 'path'){
-    const pts = [{x:cx-80,y:cy+35},{x:cx-30,y:cy-42},{x:cx+35,y:cy+30},{x:cx+82,y:cy-35}];
+    const pts = [{x:cx+36,y:cy-88},{x:cx-44,y:cy+4},{x:cx+44,y:cy-8},{x:cx-34,y:cy+86}];
     const f = ((T/1.6) % 1)*3, i = Math.floor(f), a = pts[i], b = pts[i+1], k = f - i;
-    g.setLineDash([6, 9]); line(pts.flatMap(q => [q.x, q.y]), 'rgba(255,255,255,.5)', 3); g.setLineDash([]);
+    boltGuide(pts, 26);
     pts.forEach((q, n) => circle(q.x, q.y, 15, n <= i ? '#9fe4ff' : '#5fbf5a'));
     finger(a.x + (b.x - a.x)*k, a.y + (b.y - a.y)*k, true);
   } else if (kind === 'mash' || kind === 'tap'){
@@ -1748,7 +1763,7 @@ function drawPause(){
   label('Tap to resume', W/2, H - 176, 22, '#8dff8a');
   const t = tipsBox();
   g.strokeStyle = '#9fe4ff'; g.lineWidth = 2; g.strokeRect(t.x, t.y, t.w, t.h);
-  label('Instructions: ' + (tips ? 'ON' : 'OFF'), W/2, t.y + t.h/2, 16, '#9fe4ff');
+  label('Screen text: ' + (tips ? 'ON' : 'OFF'), W/2, t.y + t.h/2, 16, '#9fe4ff');
   const q = quitBox();
   g.strokeStyle = '#ff8a8a'; g.lineWidth = 2; g.strokeRect(q.x, q.y, q.w, q.h);
   label('End this run', W/2, q.y + q.h/2, 16, '#ff8a8a');
@@ -2466,7 +2481,7 @@ function drawPieceCue(){
 const TRIALS = {
   talos:  {title:'TALOS, THE BRONZE GIANT', how:'HOLD on him, let go in the GREEN', news:'NEW: Talos, hold then release', loss:0.4, win:'TALOS FALLS!', lose:'STOMPED!'},
   birds:  {title:'MAN-EATING BIRDS!', how:'Draw CIRCLES to raise a whirlwind', news:'NEW: Birds, draw circles', loss:0.35, win:'BLOWN AWAY!', lose:'SHREDDED!'},
-  idols:  {title:'CURSED IDOLS!', how:'Swipe through ALL of them', news:'NEW: Idols, one unbroken stroke', loss:0.35, win:'IDOLS DESTROYED!', lose:'THEY SUMMONED!'},
+  idols:  {title:'CURSED IDOLS!', how:'Trace the bolt without lifting', news:'NEW: Idols, one unbroken stroke', loss:0.35, win:'IDOLS DESTROYED!', lose:'THEY SUMMONED!'},
   boulder:{title:"TITAN'S BOULDER!", how:'TAP IT FAST to shatter it', news:'NEW: Boulder, tap like mad', loss:0.45, win:'SHATTERED!', lose:'CRUSHED!'}
 };
 const CHARGE_TIME = 1.15, ZONE_TOP = 0.94;
@@ -2480,8 +2495,11 @@ function trialStart(it){
   if (it.kind === 'boulder') s.need = clamp(6 + Math.floor((level - 5)*0.8), 6, 13);
   if (it.kind === 'idols'){
     const n = level < 7 ? 4 : level < 11 ? 5 : 6;
-    const spots = [[.18,.39],[.8,.40],[.5,.48],[.22,.60],[.78,.59],[.5,.36]];
-    s.idols = spots.slice(0, n).map(([x,y]) => ({x:W*x + rand(-12,12), y:H*y + rand(-10,10)}));
+    // set on the corners of a lightning bolt (sometimes mirrored): trace it in one go
+    const flip = Math.random() < 0.5, v = [[.67,.34], [.31,.49], [.69,.463], [.34,.61]];
+    const mid = i => [(v[i][0] + v[i+1][0])/2, (v[i][1] + v[i+1][1])/2];
+    const pts = n === 4 ? v : n === 5 ? [v[0], mid(0), v[1], v[2], v[3]] : [v[0], mid(0), v[1], v[2], mid(2), v[3]];
+    s.idols = pts.map(([x,y]) => ({x:W*(flip ? 1 - x : x), y:H*y}));
   }
   Sound.warn(); Sound.roar(); shake = 10;
 }
@@ -2639,8 +2657,10 @@ function trialUp(id, cancelled){
   if (it.kind === 'talos'){
     if (s.id !== id) return;
     if (cancelled){ s.id = null; s.charge = 0; } else releaseTalos(it);
-  } else if (it.kind === 'idols') s.trace.delete(id);
-  else if (it.kind === 'birds' && s.trace.delete(id)){ s.banked += Math.abs(s.turn); s.turn = 0; }
+  } else if (it.kind === 'idols'){
+    if (!s.trace.delete(id)) return;
+    if (s.lit.length && s.lit.length < s.idols.length && !s.trace.size){ s.lit = []; verdict(false, "DON'T LIFT!", 'trace the whole bolt', W/2, H*0.69); }
+  } else if (it.kind === 'birds' && s.trace.delete(id)){ s.banked += Math.abs(s.turn); s.turn = 0; }
 }
 function trialKey(down){                         // keyboard stand-in: E
   const it = trial();
@@ -2723,6 +2743,14 @@ function drawTornado(p){
     g.beginPath(); g.ellipse(W/2 + Math.sin(clock*6 + i*0.6)*14*f, y, rw, rw*0.2, 0, a, a + 4.6); g.stroke();
   }
 }
+// the bolt to trace
+function boltGuide(pts, wide){
+  const flat = pts.flatMap(q => [q.x, q.y]);
+  g.lineJoin = 'round';
+  line(flat, 'rgba(255,215,60,.28)', wide);
+  line(flat, 'rgba(255,235,120,.6)', wide*0.45);
+  line(flat, 'rgba(255,255,255,.9)', 2.5);
+}
 function drawIdol(q, lit){
   const x = q.x, y = q.y + Math.sin(clock*4 + q.x)*3;
   circle(x, y, 34, lit ? 'rgba(130,220,255,.55)' : 'rgba(90,255,90,.22)');
@@ -2749,9 +2777,8 @@ function trialHint(it){                          // a ghost finger shows the mov
     for (let i = 8; i >= 1; i--) circle(cx + Math.cos(a - i*0.28)*r, cy + Math.sin(a - i*0.28)*r, 10 - i*0.8, `rgba(255,255,255,${0.5 - i*0.05})`);
     finger(cx + Math.cos(a)*r, cy + Math.sin(a)*r, true);
   } else if (it.kind === 'idols'){
-    const pts = [...s.idols].sort((a,b) => Math.atan2(a.y - H*0.48, a.x - W/2) - Math.atan2(b.y - H*0.48, b.x - W/2));
+    const pts = s.idols;
     const f = ((T/2) % 1)*(pts.length - 1), i = Math.floor(f), a = pts[i], b = pts[Math.min(pts.length - 1, i + 1)], k = f - i;
-    g.setLineDash([6, 9]); line(pts.flatMap(q => [q.x, q.y]), 'rgba(255,255,255,.55)', 3); g.setLineDash([]);
     finger(a.x + (b.x - a.x)*k, a.y + (b.y - a.y)*k, true);
   } else {
     const b = trialBox(it), down = Math.sin(T*18) > 0;
@@ -2781,6 +2808,7 @@ function drawTrialFront(){
   const s = it.s, def = TRIALS[it.kind];
   if (it.kind === 'birds'){ drawTornado(progress(it)); drawBirds(closeness(it), 0); }
   if (it.kind === 'idols'){
+    boltGuide(s.idols, 30);
     for (let i = 1; i < s.lit.length; i++){ const a = s.idols[s.lit[i-1]], b = s.idols[s.lit[i]]; lightning(a.x, a.y, b.x, b.y, 3, Math.floor(clock*20) + i*13); }
     s.idols.forEach((q, i) => drawIdol(q, s.lit.includes(i)));
   }
@@ -4075,7 +4103,7 @@ function draw(){
   if (banner && !overlay){ label(banner.text, W/2, H*0.34, Math.min(28, W/14), '#ffd23f'); label(banner.sub, W/2, H*0.34 + 32, 15); }
   if (hurtT > 0){ g.fillStyle = `rgba(220,20,30,${hurtT*0.8})`; g.fillRect(0,0,W,H); }
   if (state !== 'ready'){ drawRunHud(); drawFaithMeter(); }
-  muteButton();
+  muteButton(); tutButton();
   if (B){                                             // boss health
     g.fillStyle = 'rgba(0,0,0,.5)'; g.fillRect(W*0.1, 44, W*0.8, 16);
     g.fillStyle = B.rage ? '#ff7a1f' : '#d8343a'; g.fillRect(W*0.1, 44, W*0.8*foe/lv.boss, 16);
@@ -4103,7 +4131,7 @@ function draw(){
     panel(title, [R.deathBy || '', `Survived ${clockText(R.total)}  •  ${R.bosses} boss${R.bosses === 1 ? '' : 'es'}`, `${R.kills} monsters slain`,
       o.record ? 'A NEW BEST RUN!' : `Best run: ${clockText(o.best)}`, `Drachmas +${o.earned}  (${o.total} saved)`], 'Tap to run again');
   }
-  if (overlay){ if (overlay.type === 'pick') drawPick(); else if (overlay.type === 'lesson') drawLesson(); else drawPause(); muteButton(); }
+  if (overlay){ if (overlay.type === 'pick') drawPick(); else if (overlay.type === 'lesson') drawLesson(); else drawPause(); muteButton(); tutButton(); }
 }
 function panel(title, lines, action){
   const w = Math.min(W - 24, 340), h = 130 + lines.length*26, x = (W-w)/2, y = H*0.26;
