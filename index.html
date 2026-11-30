@@ -257,7 +257,7 @@ function rng(seed){
 const HPMAX = 100;
 const runSpeed = L => 16 + Math.min(L, 10)*0.5;
 // which world challenges a level gets: one new one each level from 2 to 5, then a random mix
-const TRIAL_TIME = {talos:4.6, birds:4.6, idols:4.2, boulder:4.0};
+const TRIAL_TIME = {talos:4.6, birds:4.6, idols:3.8, boulder:4.0};
 const trialTime = (kind, level) => TRIAL_TIME[kind]*Math.max(0.76, 1 - 0.03*Math.max(0, level - 5));
 const GAP_TIME = 1.1;                                                 // how long the gap takes to cross
 const bossHealth = level => Math.round(3200*(1 + 0.75*(level - 1)));
@@ -266,6 +266,9 @@ const bossHealth = level => Math.round(3200*(1 + 0.75*(level - 1)));
 let level = 1, lv, dist, count, px, tx, state, pops, clock = 0, foe;
 let R, mobs = [], orbs = [], darts = [], fx = [], overlay = null, tide = null, hint = null;
 let shots;
+// each move is explained once, ever, with the game stopped; "tips" brings back on-screen text during play
+let lessons = [], learned = new Set(), tips = false;
+try { learned = new Set(JSON.parse(localStorage.getItem('woz-learned') || '[]')); tips = localStorage.getItem('woz-tips') === '1'; } catch(e){}
 let B = null, hurtT = 0, endedAt = 0;
 let parts = [], bodies = [], shake = 0, celebrated = false;
 function reset(next){
@@ -275,7 +278,7 @@ function reset(next){
   dist = 0; count = HPMAX; px = 0; tx = 0; pops = []; foe = lv.boss;
   state = next || 'ready';
   if (started){ zeusZ = 0; S = null; harpies = []; saved = []; zapFx = []; banner = null;
-    smiteT = 0; flashT = 0; smiteHits = []; cine = null; stamp = null; freeze = 0; pending = null; flight = null; fate = null; bursts = []; trialFx = null; faith = 0; }
+    lessons = []; smiteT = 0; flashT = 0; smiteHits = []; cine = null; stamp = null; freeze = 0; pending = null; flight = null; fate = null; bursts = []; trialFx = null; faith = 0; }
 }
 let started = false;
 reset();
@@ -631,10 +634,10 @@ function stormHud(){
   if (S.judged) label('★★★'.slice(0, stormStars(stormAccuracy(), false)) + '  ' + Math.round(stormAccuracy()*100) + '% on beat', W/2, H*0.12 + 23, 14, '#ffd23f');
   if (S.t < COUNTIN*BEAT){
     label('HOLD THEM BACK!', W/2, H*0.2, 30, '#ffd23f');
-    label('Tap a lane as its rune hits the circle', W/2, H*0.2 + 30, 15);
-    label('Long trail: keep holding', W/2, H*0.2 + 49, 15);
-    label('If they reach you, you fall', W/2, H*0.2 + 70, 15, '#ff8a8a');
-    label('90% on beat = SMITE charged', W/2, H*0.2 + 89, 15, '#8dff8a');
+    if (tips) label('Tap a lane as its rune hits the circle', W/2, H*0.2 + 30, 15);
+    if (tips) label('Long trail: keep holding', W/2, H*0.2 + 49, 15);
+    if (tips) label('If they reach you, you fall', W/2, H*0.2 + 70, 15, '#ff8a8a');
+    if (tips) label('90% on beat = SMITE charged', W/2, H*0.2 + 89, 15, '#8dff8a');
   } else if (state !== 'storm') return;
   else if (S.msgT > 0) label(S.msg, W/2, H*0.19, 28, S.msgColor);
   if (S.t >= COUNTIN*BEAT && d > 0.58) label(d > 0.8 ? 'ABOUT TO BE OVERRUN!' : 'THEY\'RE CLOSING IN!', W/2, H*0.245, d > 0.8 ? 24 : 20, '#ff5a5a');
@@ -698,7 +701,7 @@ function drawRescue(){
     person(h.x, h.y + 36, 30);
     g.strokeStyle = `rgba(255,210,63,${0.6 + 0.4*Math.sin(clock*9)})`; g.lineWidth = 2;
     g.beginPath(); g.arc(h.x, h.y + 8, 46, 0, 7); g.stroke();
-    label('TAP!', clamp(h.x, 34, W - 34), h.y - 48, 16, '#ffd23f');
+    if (tips) label('TAP!', clamp(h.x, 34, W - 34), h.y - 48, 16, '#ffd23f');
   }
   for (const s of saved){
     g.globalAlpha = clamp((2.2 - s.t)*2, 0, 1);
@@ -916,6 +919,7 @@ addEventListener('keydown', e => {
   const k = e.key.toLowerCase();
   if (overlay){
     if (overlay.type === 'pause'){ if (k === 'p' || k === ' ' || k === 'escape') overlay = null; }
+    else if (overlay.type === 'lesson'){ if (k === ' ' || k === 'enter') closeLesson(); }
     else if (k === '1' || k === '2' || k === '3') choose(+k - 1);
     return;
   }
@@ -1152,7 +1156,8 @@ function addMob(kind, x, z){
   const d = MOB[kind], m = {kind, x, z, hp:d.hp*hpScale(), t:Math.random()*9, flinch:0, stone:0, charm:0, shield: kind === 'brute',
     face: Math.random() < 0.5 ? 'Cyclops' : 'Minotaur', charge:0, shots:3, dive:null};
   m.max = m.hp; mobs.push(m);
-  if (!R.seen[kind]){ R.seen[kind] = true; hint = {title:HINTS[kind][0], sub:HINTS[kind][1], t:3.6}; }
+  if (!R.seen[kind]){ R.seen[kind] = true; if (tips) hint = {title:HINTS[kind][0], sub:HINTS[kind][1], t:3.6}; }
+  teach(kind);
   return m;
 }
 function spawnGroup(near){
@@ -1610,6 +1615,125 @@ function pause(){
   dragId = null; dragX = null; shake = 0;
 }
 const quitBox = () => ({x:W/2 - 90, y:H - 84, w:180, h:44});
+const tipsBox = () => ({x:W/2 - 90, y:H - 138, w:180, h:44});
+const inBox = (x, y, q) => x >= q.x && x <= q.x + q.w && y >= q.y && y <= q.y + q.h;
+function toggleTips(){
+  tips = !tips;
+  if (tips) learned.clear();                            // see the cards again too
+  try { localStorage.setItem('woz-tips', tips ? '1' : '0'); localStorage.setItem('woz-learned', JSON.stringify([...learned])); } catch(e){}
+}
+/* ---------- first-time cards ---------- */
+const LESSONS = {
+  talos:   ['TALOS',            'Hold him. Let go in the green ring.', 'hold'],
+  birds:   ['MAN-EATING BIRDS', 'Draw fast circles.',                  'circle'],
+  idols:   ['CURSED IDOLS',     'Swipe through every one.',            'path'],
+  boulder: ["TITAN'S BOULDER",  'Tap it as fast as you can.',          'mash'],
+  bridge:  ['CRUMBLING BRIDGE', 'Swipe up when it turns green.',       'up'],
+  wall:    ['FORTRESS',         'Dodge arrows. Double tap the glow.',  'double'],
+  pack:    ['CHARGING PACK',    'On green, swipe the arrow\'s way.',   'side'],
+  horde:   ['THE HORDE',        'Tap lanes as runes land. Hold long ones.', 'lanes'],
+  brute:   ['SHIELDED BRUTE',   'Swipe across its shield.',            'across'],
+  archer:  ['SKELETON ARCHER',  'Tap it to zap it.',                   'tap'],
+  flyer:   ['HARPY',            'Tap it, or leave the red mark.',      'tap'],
+  throw:   ['INCOMING',         'Dodge. Tap the big one on green.',    'tap'],
+  weak:    ['WEAK SPOTS',       'Tap every one.',                      'mash'],
+  catch:   ['STAGGERED!',       'Swipe down as the spark hits gold.',  'catch'],
+  stone:   ['PETRIFIED',        'Tap fast to break free.',             'mash'],
+  'sp-Cyclops': ['EYE BEAM',    'Dodge it, then cross back.',          'dodge'],
+  'sp-Minotaur':['BULL CHARGE', 'He may swerve. Move late.',           'dodge'],
+  'sp-Medusa':  ['STONE GAZE',  'Switch lanes after it locks.',        'dodge'],
+  'sp-Cerberus':['FIRE MEMORY', 'Tap the heads in the order they burn.','order'],
+  'sp-Hydra':   ['HYDRA HEADS', 'Tap each before its ring empties.',   'tap'],
+  'sp-Hades':   ['LOST SOULS',  'Swipe through them.',                 'across'],
+  'sp-Kronos':  ['TIME STOP',   'Dodge each blade as it wakes.',       'dodge']
+};
+function teach(key){ if (LESSONS[key] && !learned.has(key) && !lessons.includes(key)) lessons.push(key); }
+function openLesson(){
+  overlay = {type:'lesson', key:lessons.shift(), at:performance.now()};
+  dragId = null; dragX = null; hint = null; flick = []; shake = 0; pending = null;
+}
+function closeLesson(){
+  learned.add(overlay.key); overlay = null;
+  try { localStorage.setItem('woz-learned', JSON.stringify([...learned])); } catch(e){}
+}
+const goBox = () => ({x:W/2 - 100, y:H*0.7, w:200, h:54});
+function ring(x, y, r, col, wide){ g.strokeStyle = col; g.lineWidth = wide; g.beginPath(); g.arc(x, y, r, 0, 7); g.stroke(); }
+// a moving picture of the gesture
+function demo(kind, cx, cy){
+  const T = performance.now()/1000, green = '#6dff6a', gold = '#ffd23f';
+  const chevron = (x, y, dx, dy, col) => line([x - dx*12 - dy*16, y - dy*12 - dx*16, x + dx*8, y + dy*8, x - dx*12 + dy*16, y - dy*12 + dx*16], col, 7);
+  if (kind === 'hold'){
+    const k = (T/1.8) % 1, c = Math.min(1, k/0.7);
+    ring(cx, cy, 62, 'rgba(90,255,110,.55)', 22);
+    ring(cx, cy, 8 + c*54, '#fff', 6);
+    finger(cx, cy, k < 0.76);
+  } else if (kind === 'circle'){
+    const a = T*7;
+    for (let i = 8; i >= 1; i--) circle(cx + Math.cos(a - i*0.28)*54, cy + Math.sin(a - i*0.28)*54, 11 - i, 'rgba(255,255,255,.35)');
+    finger(cx + Math.cos(a)*54, cy + Math.sin(a)*54, true);
+  } else if (kind === 'path'){
+    const pts = [{x:cx-80,y:cy+35},{x:cx-30,y:cy-42},{x:cx+35,y:cy+30},{x:cx+82,y:cy-35}];
+    const f = ((T/1.6) % 1)*3, i = Math.floor(f), a = pts[i], b = pts[i+1], k = f - i;
+    g.setLineDash([6, 9]); line(pts.flatMap(q => [q.x, q.y]), 'rgba(255,255,255,.5)', 3); g.setLineDash([]);
+    pts.forEach((q, n) => circle(q.x, q.y, 15, n <= i ? '#9fe4ff' : '#5fbf5a'));
+    finger(a.x + (b.x - a.x)*k, a.y + (b.y - a.y)*k, true);
+  } else if (kind === 'mash' || kind === 'tap'){
+    const down = Math.sin(T*(kind === 'mash' ? 20 : 6)) > 0;
+    circle(cx, cy, 46, '#8b8178'); ring(cx, cy, 58, gold, 4);
+    finger(cx + 8, cy + 8 - (down ? 0 : 18), down);
+  } else if (kind === 'double'){
+    const k = (T/1.5) % 1, down = (k > 0.2 && k < 0.34) || (k > 0.48 && k < 0.62);
+    circle(cx, cy, 34, 'rgba(255,225,60,.5)'); circle(cx, cy, 20, '#ffe14a');
+    finger(cx + 6, cy + 6 - (down ? 0 : 18), down);
+    label('×2', cx + 66, cy, 30, gold);
+  } else if (kind === 'up' || kind === 'side' || kind === 'across'){
+    const k = (T/1.3) % 1, go = k > 0.4, m = go ? Math.min(1, (k - 0.4)/0.22) : 0, up = kind === 'up';
+    const col = kind === 'across' ? '#fff' : go ? green : gold;
+    if (kind === 'across'){ circle(cx, cy, 38, '#c99316'); circle(cx, cy, 29, '#8a5a24'); circle(cx, cy, 9, '#ffe14a'); }
+    else for (let i = -1; i <= 1; i++) chevron(cx + (up ? 0 : i*40), cy + (up ? i*34 - 12 : -42), up ? 0 : 1, up ? -1 : 0, col);
+    finger(up ? cx : cx - 80 + m*160, up ? cy + 66 - m*130 : cy + (kind === 'side' ? 22 : 0), go);
+  } else if (kind === 'lanes'){
+    const k = (T/1.1) % 1;
+    for (let i = 0; i < 3; i++){
+      const x = cx + (i - 1)*72;
+      line([x, cy - 70, x, cy + 40], 'rgba(255,255,255,.2)', 3); ring(x, cy + 40, 24, gold, 4);
+    }
+    const lane = Math.floor(T/1.1) % 3, x = cx + (lane - 1)*72, y = cy - 70 + Math.min(1, k/0.75)*110;
+    circle(x, y, 15, '#9fe4ff');
+    if (k > 0.72) finger(x, cy + 46, true);
+  } else if (kind === 'catch'){
+    const k = (T/1.6) % 1, sx = cx - 100 + Math.min(1, k/0.55*0.5 + Math.max(0, k - 0.75))*200;
+    g.fillStyle = '#1d2748'; g.fillRect(cx - 110, cy - 12, 220, 24);
+    g.fillStyle = '#e8a914'; g.fillRect(cx - 22, cy - 22, 44, 44);
+    circle(sx, cy, 12, '#fff'); ring(sx, cy, 18, '#7fd6ff', 4);
+    const m = clamp((k - 0.45)/0.2, 0, 1);
+    finger(cx, cy - 62 + m*124, m > 0);
+  } else if (kind === 'dodge'){
+    const k = (T/1.8) % 1, safe = k > 0.35;
+    quad2(cx - 90, cy - 55, 90, 110, 'rgba(255,50,50,.45)');
+    const x = safe ? cx - 45 + Math.min(1, (k - 0.35)/0.2)*90 : cx - 45;
+    circle(x, cy + 22, 17, '#7a2fa8'); circle(x, cy - 2, 11, '#fff');
+    finger(x, cy + 62, true);
+  } else if (kind === 'order'){
+    const k = Math.floor(T/0.6) % 6, order = [1, 0, 2];
+    for (let i = 0; i < 3; i++){
+      const x = cx + (i - 1)*80, on = k < 3 && order[k] === i;
+      circle(x, cy, 28, on ? '#ff7a1f' : '#4d4257');
+      if (on) circle(x, cy + 4, 13, '#ffd23f');
+    }
+    if (k >= 3) finger(cx + (order[k - 3] - 1)*80, cy + 8, true);
+  }
+}
+function quad2(x, y, w, h, col){ g.fillStyle = col; g.fillRect(x, y, w, h); }
+function drawLesson(){
+  const [title, line1, kind] = LESSONS[overlay.key], q = goBox(), ready = performance.now() - overlay.at > 500;
+  g.fillStyle = 'rgba(8,10,30,.88)'; g.fillRect(0, 0, W, H);
+  label(title, W/2, H*0.17, Math.min(32, W/12), '#ffd23f');
+  label(line1, W/2, H*0.17 + 40, Math.min(18, W/22), '#fff');
+  demo(kind, W/2, H*0.46);
+  g.fillStyle = ready ? '#2f9e44' : '#3a4a5a'; g.fillRect(q.x, q.y, q.w, q.h);
+  label('CONTINUE', W/2, q.y + q.h/2, 22, '#fff');
+}
 function drawPause(){
   g.fillStyle = 'rgba(8,10,30,.86)'; g.fillRect(0, 0, W, H);
   label('PAUSED', W/2, H*0.12, 34, '#ffd23f');
@@ -1621,14 +1745,22 @@ function drawPause(){
     text(b.text(R.boons[id]), 52, y + 10, 12, '#fff');
   });
   if (!ids.length) label('No boons yet: collect essence', W/2, H*0.25, 15);
-  label('Tap to resume', W/2, H - 130, 22, '#8dff8a');
+  label('Tap to resume', W/2, H - 176, 22, '#8dff8a');
+  const t = tipsBox();
+  g.strokeStyle = '#9fe4ff'; g.lineWidth = 2; g.strokeRect(t.x, t.y, t.w, t.h);
+  label('Instructions: ' + (tips ? 'ON' : 'OFF'), W/2, t.y + t.h/2, 16, '#9fe4ff');
   const q = quitBox();
   g.strokeStyle = '#ff8a8a'; g.lineWidth = 2; g.strokeRect(q.x, q.y, q.w, q.h);
   label('End this run', W/2, q.y + q.h/2, 16, '#ff8a8a');
 }
 function overlayDown(e){
   const x = e.clientX, y = e.clientY;
+  if (overlay.type === 'lesson'){                       // only the button, so a stray gesture can't skip it
+    if (performance.now() - overlay.at > 500 && inBox(x, y, goBox())) closeLesson();
+    return;
+  }
   if (overlay.type === 'pause'){
+    if (performance.now() - overlay.at >= 250 && inBox(x, y, tipsBox())){ toggleTips(); return; }
     if (performance.now() - overlay.at < 250) return;
     const q = quitBox();
     if (x >= q.x && x <= q.x + q.w && y >= q.y && y <= q.y + q.h){ overlay = null; R.deathBy = 'You ended the run'; endRun(); }
@@ -1666,6 +1798,7 @@ function beginPhase(p){
   if (p.type === 'fight'){ R.spawnT = 0; R.near = 12; return; }
   harpies = [];
   P.hp = count;                                             // come through it untouched and the gods pay
+  teach(p.type === 'trial' ? p.kind : p.type);              // first time: stop and show how
   if (mobs.length){                                         // one bolt sweeps the road clear as the challenge arrives
     for (const m of mobs){ const q = screenOf(m); if (q.y > 0 && Math.random() < 0.4) smiteHits.push({x:q.x, y:q.y, t:0.15, seed:Math.floor(Math.random()*999)}); }
     for (const m of mobs) killMob(m, true);
@@ -1800,7 +1933,7 @@ function drawMob(m){
         const a = 6 + Math.sin(clock*12)*4;
         line([x - r - 14 - a, sy, x - r - 2 - a, sy - 10], '#fff', 4); line([x - r - 14 - a, sy, x - r - 2 - a, sy + 10], '#fff', 4);
         line([x + r + 14 + a, sy, x + r + 2 + a, sy - 10], '#fff', 4); line([x + r + 14 + a, sy, x + r + 2 + a, sy + 10], '#fff', 4);
-        label('FLICK!', x, y - u*1.55 - 8, 17, '#ffe14a');
+        if (tips) label('FLICK!', x, y - u*1.55 - 8, 17, '#ffe14a');
       }
     }
   } else if (m.kind === 'swarm'){
@@ -1818,12 +1951,12 @@ function drawMob(m){
       const hot = m.charge > 0.65, cy = y - u*0.65;
       g.strokeStyle = hot ? '#ff5a5a' : '#ffd23f'; g.lineWidth = 4;
       g.beginPath(); g.arc(x, cy, Math.max(22, u*0.85), -Math.PI/2, -Math.PI/2 + Math.PI*2*Math.min(1, m.charge)); g.stroke();
-      label('TAP!', x, y - u*1.5 - 14, 17, hot ? '#ff8a8a' : '#ffd23f');
+      if (tips) label('TAP!', x, y - u*1.5 - 14, 17, hot ? '#ff8a8a' : '#ffd23f');
     }
   } else {
     const q = screenOf(m);
     harpyShape(q.x, q.y + q.u*0.55, Math.max(26, q.u*1.2), '#c33a4a', '#6a1a2a');
-    if (!m.dive) label('TAP!', q.x, q.y - Math.max(26, q.u*1.2)*0.9 - 6, 14, '#ffd23f');
+    if (tips && !m.dive) label('TAP!', q.x, q.y - Math.max(26, q.u*1.2)*0.9 - 6, 14, '#ffd23f');
   }
   g.restore();
   if (fighting && m.wind > 0) label('!', x, y - u*1.5 - 8, 22 + m.wind*12, '#ff4a4a');
@@ -1838,7 +1971,7 @@ function drawGroundMarks(){                       // dive marks and where arrows
   for (const m of mobs) if (m.kind === 'flyer' && m.dive){
     const p = proj(m.dive.x, 0.4), k = 0.5 + 0.5*Math.sin(clock*24);
     oval(p.x, p.y, halfW()*0.28, halfW()*0.08, `rgba(230,30,40,${0.4 + k*0.35})`);
-    label('MOVE!', p.x, p.y + 4, 16, '#fff');
+    if (tips) label('MOVE!', p.x, p.y + 4, 16, '#fff');
   }
   for (const a of darts){
     const p = proj(a.x, 0.4);
@@ -1983,6 +2116,7 @@ function drawHint(){
 
 /* ---------- update ---------- */
 function update(dt){
+  if (!overlay && lessons.length && !cine && !tide && !flight && (state === 'run' || state === 'battle')) openLesson();
   if (overlay) return;                                          // time stands still
   if (cine){ updateCine(dt); if (cine) dt *= cineScale(); }     // slow motion while the sky comes down
   if (flight){ flight.real += dt; if (flight.real > 0.08 && flight.real < 0.6) dt *= 0.4; }     // hang in the air a moment
@@ -2107,7 +2241,8 @@ function drawMiniCue(){
     const x = W/2 + d*((i - 1)*44 + (clock*60 % 44) - 22);
     line([x - d*14, y - 20, x + d*10, y, x - d*14, y + 20], col, now ? 11 : 7);
   }
-  label(now ? (d < 0 ? 'SWIPE LEFT!' : 'SWIPE RIGHT!') : 'WAIT FOR GREEN…', W/2, y - 42, now ? 30 : 20, col);
+  if (tips) label(now ? (d < 0 ? 'SWIPE LEFT!' : 'SWIPE RIGHT!') : 'WAIT FOR GREEN…', W/2, y - 42, now ? 30 : 20, col);
+  else if (now){ const k = (clock*2.6) % 1; finger(W/2 - d*70 + d*k*140, y + 44, true); }
 }
 
 /* ---------- set pieces in every level: the crumbling bridge and the fortress wall ---------- */
@@ -2295,7 +2430,7 @@ function drawWall(it){
     const s = wallSpot(it), k = 0.5 + 0.5*Math.sin(clock*22);
     for (let i = 0; i < 4; i++){ const a = i*1.7 + 0.4; line([s.x, s.y, s.x + Math.cos(a)*s.r, s.y + Math.sin(a)*s.r*0.7, s.x + Math.cos(a + 0.4)*s.r*1.6, s.y + Math.sin(a + 0.4)*s.r*1.1], '#ffe14a', 3); }
     circle(s.x, s.y, s.r*(1.15 + k*0.25), 'rgba(255,225,60,.4)'); circle(s.x, s.y, s.r*0.75, '#ffe14a'); circle(s.x, s.y, s.r*0.35, '#fff');
-    if (it.tap && performance.now() - it.tap < 480) label('AGAIN!', s.x, s.y - s.r - 18, 22, '#fff');
+    label(it.tap && performance.now() - it.tap < 480 ? '×1' : '×2', s.x, s.y - s.r - 22, 28, '#fff');
   }
 }
 function drawPieceCue(){
@@ -2307,7 +2442,8 @@ function drawPieceCue(){
       const y = H*0.5 - i*34 - (clock*70 % 34);
       line([W/2 - 34, y + 20, W/2, y - 4, W/2 + 34, y + 20], col, now ? 11 : 6);
     }
-    label(now ? 'SWIPE UP!' : 'THE BRIDGE IS CRUMBLING!', W/2, H*0.24, now ? 36 : Math.min(21, W/18), col);
+    if (tips) label(now ? 'SWIPE UP!' : 'THE BRIDGE IS CRUMBLING!', W/2, H*0.24, now ? 36 : Math.min(21, W/18), col);
+    else if (now){ const k = (clock*2.6) % 1; finger(W/2 + 74, H*0.56 - k*130, true); }
   }
   const wall = piece('wall');
   if (wall){
@@ -2322,15 +2458,15 @@ function drawPieceCue(){
         line([p0.x, p0.y, p1.x, p1.y], '#3a2416', 4); circle(p1.x, p1.y, 4, '#e8e8e8');
       }
     }
-    label(wall.shown ? 'DOUBLE TAP!' : 'FORTRESS! DODGE THE ARROWS', W/2, H*0.22, wall.shown ? 34 : Math.min(20, W/19), wall.shown ? '#ffe14a' : '#ffd23f');
+    if (tips) label(wall.shown ? 'DOUBLE TAP!' : 'FORTRESS! DODGE THE ARROWS', W/2, H*0.22, wall.shown ? 34 : Math.min(20, W/19), wall.shown ? '#ffe14a' : '#ffd23f');
   }
 }
 
 /* ---------- world challenges: other tests of Zeus's power that join in later levels ---------- */
 const TRIALS = {
-  talos:  {title:'TALOS, THE BRONZE GIANT', how:'HOLD on him, let go in the GOLD', news:'NEW: Talos, hold then release', loss:0.4, win:'TALOS FALLS!', lose:'STOMPED!'},
+  talos:  {title:'TALOS, THE BRONZE GIANT', how:'HOLD on him, let go in the GREEN', news:'NEW: Talos, hold then release', loss:0.4, win:'TALOS FALLS!', lose:'STOMPED!'},
   birds:  {title:'MAN-EATING BIRDS!', how:'Draw CIRCLES to raise a whirlwind', news:'NEW: Birds, draw circles', loss:0.35, win:'BLOWN AWAY!', lose:'SHREDDED!'},
-  idols:  {title:'CURSED IDOLS!', how:'Drag through ALL of them in one stroke', news:'NEW: Idols, one unbroken stroke', loss:0.35, win:'IDOLS DESTROYED!', lose:'THEY SUMMONED!'},
+  idols:  {title:'CURSED IDOLS!', how:'Swipe through ALL of them', news:'NEW: Idols, one unbroken stroke', loss:0.35, win:'IDOLS DESTROYED!', lose:'THEY SUMMONED!'},
   boulder:{title:"TITAN'S BOULDER!", how:'TAP IT FAST to shatter it', news:'NEW: Boulder, tap like mad', loss:0.45, win:'SHATTERED!', lose:'CRUSHED!'}
 };
 const CHARGE_TIME = 1.15, ZONE_TOP = 0.94;
@@ -2407,12 +2543,13 @@ function updateTrials(dt){
   if (it.kind === 'talos' && s.id !== null){
     s.charge += dt/CHARGE_TIME;
     shake = Math.max(shake, s.charge*6);
+    if (!s.ding && s.charge >= ZONE_TOP - s.zone){ s.ding = true; Sound.tick(); shake = Math.max(shake, 9); }   // now!
     if (s.charge >= 1){                                       // held too long: it bites back
       s.id = null; s.charge = 0;
       damage(Math.min(9, count - 1), 'Your own lightning');
       shake = 20; Sound.strike(0.7);
       const q = proj(px, 0); smiteHits.push({x:q.x, y:q.y - zeusSize()*0.7, t:0, seed:7});
-      verdict(false, 'BACKFIRE!', 'let go in the gold', W/2, H*0.68);
+      verdict(false, 'BACKFIRE!', 'let go in the green', W/2, H*0.68);
     }
   }
   if (pieceEta(it) <= 0.08) failTrial(it);
@@ -2465,7 +2602,7 @@ function trialDown(id, x, y){                    // true when the touch belongs 
   if (it.kind === 'talos'){
     const b = trialBox(it);
     if (Math.abs(x - b.x) > b.u*1.4 || y < b.y - b.u*2.8 || y > b.y + 26) return false;
-    if (s.id === null){ s.id = id; s.charge = 0; s.touched = true; Sound.charge(CHARGE_TIME); }
+    if (s.id === null){ s.id = id; s.charge = 0; s.ding = false; s.touched = true; Sound.charge(CHARGE_TIME); }
     return true;
   }
   if (it.kind === 'boulder'){
@@ -2502,10 +2639,8 @@ function trialUp(id, cancelled){
   if (it.kind === 'talos'){
     if (s.id !== id) return;
     if (cancelled){ s.id = null; s.charge = 0; } else releaseTalos(it);
-  } else if (it.kind === 'idols'){
-    if (!s.trace.delete(id)) return;
-    if (s.lit.length && s.lit.length < s.idols.length && !s.trace.size){ s.lit = []; verdict(false, 'ONE STROKE!', "don't lift your finger", W/2, H*0.69); }
-  } else if (it.kind === 'birds' && s.trace.delete(id)){ s.banked += Math.abs(s.turn); s.turn = 0; }
+  } else if (it.kind === 'idols') s.trace.delete(id);
+  else if (it.kind === 'birds' && s.trace.delete(id)){ s.banked += Math.abs(s.turn); s.turn = 0; }
 }
 function trialKey(down){                         // keyboard stand-in: E
   const it = trial();
@@ -2602,12 +2737,13 @@ function finger(x, y, down){
   circle(x, y, down ? 17 : 22, 'rgba(255,255,255,.5)');
   g.strokeStyle = '#fff'; g.lineWidth = 3; g.beginPath(); g.arc(x, y, down ? 17 : 22, 0, 7); g.stroke();
 }
+function talosRing(it){ const b = trialBox(it); return {x:b.x, y:b.y - b.u*1.55, r:Math.min(115, W*0.3)}; }
 function trialHint(it){                          // a ghost finger shows the move until you try it
   const s = it.s, T = clock;
   if (it.kind === 'talos'){
-    const b = trialBox(it), y = b.y - b.u*1.35, k = (T*1.4) % 1;
-    g.strokeStyle = `rgba(255,255,255,${1 - k})`; g.lineWidth = 4; g.beginPath(); g.arc(b.x, y, 20 + k*36, 0, 7); g.stroke();
-    finger(b.x, y, true);
+    const b = talosRing(it), k = (T/1.5) % 1;
+    if (k < 0.75) ring(b.x, b.y, 10 + Math.min(1, k/0.7)*b.r*0.82, 'rgba(255,255,255,.8)', 5);
+    finger(b.x, b.y, k < 0.75);
   } else if (it.kind === 'birds'){
     const a = T*6, cx = W/2, cy = H*0.55, r = Math.min(62, W*0.16);
     for (let i = 8; i >= 1; i--) circle(cx + Math.cos(a - i*0.28)*r, cy + Math.sin(a - i*0.28)*r, 10 - i*0.8, `rgba(255,255,255,${0.5 - i*0.05})`);
@@ -2651,19 +2787,17 @@ function drawTrialFront(){
   if (!s.touched) trialHint(it);
   const y = H*0.17, left = clamp(pieceEta(it)/it.T, 0, 1);
   label(def.title, W/2, y, Math.min(27, W/15), '#ffd23f');
-  label(def.how, W/2, y + 27, Math.min(16, W/24), '#fff');
+  if (tips) label(def.how, W/2, y + 27, Math.min(16, W/24), '#fff');
   g.fillStyle = 'rgba(10,15,40,.7)'; g.fillRect(W*0.14, y + 42, W*0.72, 6);
   g.fillStyle = left < 0.3 ? '#ff5a4f' : '#ffe14a'; g.fillRect(W*0.14, y + 42, W*0.72*left, 6);      // time left
   const gx = W*0.14, gw = W*0.72, gy = y + 54, p = clamp(progress(it), 0, 1);                           // how far along you are
-  g.fillStyle = 'rgba(10,15,40,.85)'; g.fillRect(gx - 3, gy - 3, gw + 6, 22);
   if (it.kind === 'talos'){
-    const lo = ZONE_TOP - s.zone, inGold = s.charge >= lo && s.charge <= ZONE_TOP;
-    g.fillStyle = inGold ? '#8dff8a' : '#e8a914'; g.fillRect(gx + gw*lo, gy, gw*s.zone, 16);
-    g.fillStyle = '#c22f2f'; g.fillRect(gx + gw*ZONE_TOP, gy, gw*(1 - ZONE_TOP), 16);
-    g.fillStyle = 'rgba(140,220,255,.9)'; g.fillRect(gx, gy + 4, gw*p, 8);
-    g.fillStyle = '#fff'; g.fillRect(gx + gw*p - 2, gy - 4, 5, 24);
-    if (inGold) label('LET GO!', W/2, H*0.68, 34, '#6dff6a');
+    const b = talosRing(it), lo = ZONE_TOP - s.zone, hit = s.charge >= lo && s.charge <= ZONE_TOP;
+    ring(b.x, b.y, (lo + ZONE_TOP)/2*b.r, hit ? '#6dff6a' : 'rgba(90,255,110,.5)', s.zone*b.r + (hit ? 8 : 0));
+    ring(b.x, b.y, ZONE_TOP*b.r + (hit ? 4 : 0), 'rgba(10,40,20,.8)', 2); ring(b.x, b.y, lo*b.r - (hit ? 4 : 0), 'rgba(10,40,20,.8)', 2);
+    if (s.id !== null) ring(b.x, b.y, Math.max(12, s.charge*b.r), s.charge > ZONE_TOP ? '#ff4a3a' : '#fff', 7);
   } else {
+    g.fillStyle = 'rgba(10,15,40,.85)'; g.fillRect(gx - 3, gy - 3, gw + 6, 22);
     g.fillStyle = '#6fd0ff'; g.fillRect(gx, gy, gw*p, 16);
     const n = it.kind === 'idols' ? s.idols.length : s.need;
     for (let i = 1; i < n; i++){ g.fillStyle = 'rgba(255,255,255,.55)'; g.fillRect(gx + gw*i/n - 1, gy, 2, 16); }
@@ -2711,7 +2845,7 @@ function nextAttack(){
   B.turn++; B.last = pick; B.lane = myLane();                  // aimed at where Zeus is now
   if (pick === 'special'){ startSpecial(); return; }
   Sound.warn();
-  if (pick === 'throw'){ setMode('windup'); B.shots = B.rage ? 3 : 2; say('INCOMING!', 0.7); }
+  if (pick === 'throw'){ teach('throw'); setMode('windup'); B.shots = B.rage ? 3 : 2; say('INCOMING!', 0.7); }
   else if (pick === 'drop'){
     setMode('drop'); say('LOOK UP!', 0.9);
     const n = B.rage ? 5 : 3;
@@ -2755,7 +2889,7 @@ function updateFight(dt){
     const k = Math.min(1, B.t/0.45);
     B.z = B.fromZ + (0.8 - B.fromZ)*k; B.y = Math.sin(k*Math.PI)*1.1;
     if (k >= 1){
-      B.y = 0; setMode('landed');
+      B.y = 0; setMode('landed'); teach('weak');
       const p = proj(laneX(B.lane), 0.8);
       emit(p.x, p.y, 60, {area:40, spread:420, up:380, life:1, size:10, colors:['#b3a89c','#d8cfc0','#8b8178'], floor:p.y});
       shake = 18; Sound.boom();
@@ -2896,7 +3030,7 @@ function drawVerdict(){
   g.restore();
 }
 function startStagger(){
-  setMode('staggered'); B.haz = []; B.stagger = 100;
+  setMode('staggered'); B.haz = []; B.stagger = 100; teach('catch');
   B.catch = {u:0, dir:1, result:null};
   say('STAGGERED!', 1.0); shake = 18; Sound.roar(); Sound.charge(2);
 }
@@ -2954,7 +3088,7 @@ function drawFightExtras(){
   if (B.sp){
     B.sp.front();
     if (B.stone) drawStone();
-    if (B.sp.hint) label(B.sp.hint, W/2, H*0.17 + 28, Math.min(15, W/26), '#fff');
+    if (tips && B.sp.hint) label(B.sp.hint, W/2, H*0.17 + 28, Math.min(15, W/26), '#fff');
   }
 }
 function drawStrike(h){
@@ -2969,14 +3103,14 @@ function drawStrike(h){
   const r = s.r*1.45;                              // the final throw is a bigger one
   circle(s.x, s.y, r*1.45, h.locked ? 'rgba(130,130,130,.45)' : now ? 'rgba(110,255,100,.8)' : 'rgba(255,205,50,.55)');
   ammo(h.kind, s.x, s.y, r, clock*7);
-  if (live) label(now ? 'TAP IT!' : 'DEFLECT', s.x, s.y - r*1.45 - 16, now ? 26 : 18, now ? '#6dff6a' : '#ffd23f');
+  if (live && tips) label(now ? 'TAP IT!' : 'DEFLECT', s.x, s.y - r*1.45 - 16, now ? 26 : 18, now ? '#6dff6a' : '#ffd23f');
 }
 function drawCatch(){
   const c = B.catch, x = W*0.08, w = W*0.84, y = H*0.58, tick = Math.floor(clock*18);
   const gold = c.result === 'caught' ? '#8dff8a' : '#e8a914', gx = x + w*(0.5 - ZONE), gw = w*ZONE*2;
   g.fillStyle = 'rgba(10,15,40,.88)'; g.fillRect(x - 8, y - 92, w + 16, 164);
   g.strokeStyle = '#e8c15a'; g.lineWidth = 2; g.strokeRect(x - 8, y - 92, w + 16, 164);
-  label('SWIPE ⬇ THROUGH THE GOLD AS THE SPARK HITS', W/2, y - 74, Math.min(14, W/31), '#fff');
+  if (tips) label('SWIPE ⬇ THROUGH THE GOLD AS THE SPARK HITS', W/2, y - 74, Math.min(14, W/31), '#fff');
   g.fillStyle = '#1d2748'; g.fillRect(x, y - 12, w, 28);
   g.fillStyle = gold; g.fillRect(gx, y - 24, gw, 52);
   if (!c.result) for (let i = 0; i < 2; i++){              // arrows pointing down into the gold
@@ -3018,7 +3152,7 @@ function flame(x, y, len, wid, seed){
 }
 function specialName(){ return SPECIALS[bossName()].name; }
 function startSpecial(){
-  setMode('special');
+  setMode('special'); teach('sp-' + bossName());
   const def = SPECIALS[bossName()];
   B.sp = def.make(); B.sp.t = 0; B.sp.name = def.name; B.sp.hint = def.hint;
   say(def.name, 1.3); Sound.warn(); Sound.roar();
@@ -3187,7 +3321,7 @@ const SPECIALS = {
         }
         const watching = t < watchEnd;
         label(watching ? 'WATCH THE FIRE…' : won !== null ? 'SILENCED!' : 'YOUR TURN!', W/2, H*0.23, 28, watching ? '#ff9a3c' : '#6dff6a');
-        label(watching ? 'Remember which heads breathe' : 'Tap the heads in the same order', W/2, H*0.23 + 28, Math.min(15, W/26), '#fff');
+        if (tips) label(watching ? 'Remember which heads breathe' : 'Tap the heads in the same order', W/2, H*0.23 + 28, Math.min(15, W/26), '#fff');
         const done = watching ? (t < intro ? 0 : Math.min(n, Math.floor((t - intro)/show) + 1)) : got;
         for (let d = 0; d < n; d++) circle(W/2 + (d - (n-1)/2)*30, H*0.23 + 54, 9, d < done ? (watching ? '#ff7a1f' : '#6dff6a') : 'rgba(255,255,255,.3)');
         if (mine){ g.fillStyle = '#ffe14a'; g.fillRect(W*0.3, H*0.23 + 70, W*0.4*clamp(1 - (t - watchEnd)/answer, 0, 1), 6); }
@@ -3241,7 +3375,7 @@ const SPECIALS = {
             snake(hx, hy, 27, 4 + k*13, sway);
             g.lineWidth = 7; g.strokeStyle = 'rgba(0,0,0,.5)'; g.beginPath(); g.arc(hx, hy, 39, 0, 7); g.stroke();
             g.lineWidth = 5; g.strokeStyle = '#fff'; g.beginPath(); g.arc(hx, hy, 39, -Math.PI/2, -Math.PI/2 + Math.PI*2*clamp(1 - k, 0, 1)); g.stroke();   // time left
-            label('TAP!', hx, hy - 52, 19, '#ffe14a');
+            if (tips) label('TAP!', hx, hy - 52, 19, '#ffe14a');
           } else if (h.bit && this.t < h.bitAt + LUNGE + 0.3){      // it got through: lunge at Zeus
             const k = clamp((this.t - h.bitAt)/LUNGE, 0, 1), z = proj(px, 0), ty = z.y - zeusSize()*0.9;
             const hx = h.x + (z.x - h.x)*k, hy = h.y + (ty - h.y)*k;
@@ -3250,8 +3384,8 @@ const SPECIALS = {
             if (k >= 1) label('CHOMP!', hx, hy - 70, 30, '#ff5a4f');
           }
         }
-        label('TAP EVERY HEAD!', W/2, H*0.23, 28, '#6dff6a');
-        label('Zap it before its circle runs out  •  ' + heads.filter(h => h.dead).length + ' / ' + n, W/2, H*0.23 + 28, Math.min(15, W/26), '#fff');
+        if (tips) label('TAP EVERY HEAD!', W/2, H*0.23, 28, '#6dff6a');
+        label((tips ? 'Zap it before its circle runs out  •  ' : '') + heads.filter(h => h.dead).length + ' / ' + n, W/2, H*0.23 + 28, Math.min(15, W/26), '#fff');
       }};
   }},
   /* the lights go out and souls drift in; slash them apart */
@@ -3334,7 +3468,7 @@ const SPECIALS = {
 
 function petrify(){
   B.stone = {taps:6, need:6, k:0, x:px};
-  say('PETRIFIED!', 1.0); Sound.crumble(); shake = 16;
+  teach('stone'); say('PETRIFIED!', 1.0); Sound.crumble(); shake = 16;
   bite(0.12, myLane());
 }
 function breakStone(){
@@ -3960,7 +4094,7 @@ function draw(){
   cineTitle();
   if (state === 'ready'){
     let best = 0; try { best = parseInt(localStorage.getItem('woz-best'), 10) || 0; } catch(e){}
-    panel('WRATH OF ZEUS', ['Drag to move. Zeus fires on his own.','Grab essence, then pick a boon','Flick across shields. Tap archers.','Zap harpies for Faith, then SMITE','Swipe up at gaps, double tap walls','One life. How far can you get?','Turn your sound up 🔊',
+    panel('WRATH OF ZEUS', ['Drag to move. Zeus fires on his own.','One life. How far can you get?','Turn your sound up 🔊',
       ...(best ? ['Your best: ' + clockText(best)] : [])], 'Tap to start');
   }
   if (state === 'won' && !cine) panel('VICTORY!', [`${bossName()} has been defeated`, `Ahead: ${REGIONS[level % REGIONS.length]}`, 'A golden boon awaits'], 'Tap to continue');
@@ -3969,7 +4103,7 @@ function draw(){
     panel(title, [R.deathBy || '', `Survived ${clockText(R.total)}  •  ${R.bosses} boss${R.bosses === 1 ? '' : 'es'}`, `${R.kills} monsters slain`,
       o.record ? 'A NEW BEST RUN!' : `Best run: ${clockText(o.best)}`, `Drachmas +${o.earned}  (${o.total} saved)`], 'Tap to run again');
   }
-  if (overlay){ if (overlay.type === 'pick') drawPick(); else drawPause(); muteButton(); }
+  if (overlay){ if (overlay.type === 'pick') drawPick(); else if (overlay.type === 'lesson') drawLesson(); else drawPause(); muteButton(); }
 }
 function panel(title, lines, action){
   const w = Math.min(W - 24, 340), h = 130 + lines.length*26, x = (W-w)/2, y = H*0.26;
