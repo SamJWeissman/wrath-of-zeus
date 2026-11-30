@@ -255,12 +255,12 @@ function rng(seed){
   };
 }
 const HPMAX = 100;
-const runSpeed = L => 12 + Math.min(L, 10)*0.5;
+const runSpeed = L => 16 + Math.min(L, 10)*0.5;
 // which world challenges a level gets: one new one each level from 2 to 5, then a random mix
 const TRIAL_TIME = {talos:4.6, birds:4.6, idols:4.2, boulder:4.0};
 const trialTime = (kind, level) => TRIAL_TIME[kind]*Math.max(0.76, 1 - 0.03*Math.max(0, level - 5));
 const GAP_TIME = 1.1;                                                 // how long the gap takes to cross
-const bossHealth = level => Math.round(2600*(1 + 0.75*(level - 1)));
+const bossHealth = level => Math.round(3200*(1 + 0.75*(level - 1)));
 
 /* ---------- state ---------- */
 let level = 1, lv, dist, count, px, tx, state, pops, clock = 0, foe;
@@ -952,8 +952,8 @@ addEventListener('keydown', e => {
 const clamp = (v,a,b) => Math.max(a, Math.min(b, v));
 
 /* ================= the endless run ================= */
-const JOG = 3.8, MELEE_Z = 1.0;                  // road speed in a fight, and where monsters plant to swing
-const AIM = 0.34, BOLT_RANGE = 17, BOLT_EVERY = 0.34, SPAWN_Z = 36;
+const JOG = 10, MELEE_Z = 1.0;                  // road speed in a fight, and where monsters plant to swing
+const AIM = 0.34, BOLT_RANGE = 22, BOLT_EVERY = 0.26, SPAWN_Z = 40;
 const REGIONS = ['OLYMPUS', 'THE AEGEAN', 'THE UNDERWORLD'];
 const region = () => (level - 1) % REGIONS.length;
 
@@ -994,11 +994,11 @@ const cdMul = () => 1 - [0,0.10,0.18,0.26,0.33,0.40][lvl('kronos')];
 const slowMul = () => 1 - [0,0.15,0.22,0.30,0.38,0.45][lvl('vine')];
 const magnet = () => 0.28 + 0.1*lvl('siren');
 const aegisCd = () => [0,22,18,15,12,9][lvl('aegis')] * (lvl('mirror') ? 0.5 : 1);
-const essenceNeed = n => Math.round(6 + n*3 + n*n*0.12);
+const essenceNeed = n => Math.round(12 + n*6 + n*n*0.35);
 
 function freshRun(){
   return {t:0, total:0, kills:0, bosses:0, essence:0, picks:0, owed:[], boons:{}, cd:{}, aegisT:0, fleeceUsed:false,
-          ground:3.8, spawnT:1.2, harpyT:20, rockT:14, phase:null, plan:null, step:0, seen:{}, deathBy:''};
+          ground:10, spawnT:0.2, harpyT:12, rockT:8, phase:null, plan:null, step:0, seen:{}, deathBy:''};
 }
 function newWorld(){
   R = freshRun(); mobs = []; orbs = []; darts = []; fx = []; overlay = null; tide = null; hint = null;
@@ -1133,11 +1133,11 @@ function drawTide(front){
 
 /* ---------- monsters ---------- */
 const MOB = {
-  grunt: {hp:18, spd:6.4, size:0.30, hit:6,  drop:1, reach:0.27},
-  swarm: {hp:5,  spd:7.8, size:0.15, hit:2,  drop:0.34, reach:0.2},
-  brute: {hp:70, spd:5.0, size:0.52, hit:14, drop:6, reach:0.36},
-  archer:{hp:22, spd:6.8, size:0.34, hit:12, drop:3, reach:0.3},
-  flyer: {hp:14, spd:6.0, size:0.30, hit:12, drop:2, reach:0.3}
+  grunt: {hp:16, spd:12.6, size:0.30, hit:4,  drop:1, reach:0.27},
+  swarm: {hp:5,  spd:13.6, size:0.15, hit:0.9,  drop:0.34, reach:0.2},
+  brute: {hp:70, spd:11.4, size:0.52, hit:11, drop:6, reach:0.36},
+  archer:{hp:22, spd:10.4, size:0.34, hit:9, drop:3, reach:0.3},
+  flyer: {hp:14, spd:6.0, size:0.30, hit:10, drop:2, reach:0.3}
 };
 const HINTS = {
   grunt:  ['STEER TO AIM', 'Zeus fires on his own. Cut them down!'],
@@ -1146,8 +1146,8 @@ const HINTS = {
   brute:  ['SHIELDED BRUTE!', 'Flick across it to break its shield'],
   flyer:  ['HARPY ATTACK!', 'Tap it, or move off the red mark']
 };
-const hpScale = () => 1 + 0.7*(level - 1) + R.total/330;
-const hitScale = () => 1 + 0.18*(level - 1);
+const hpScale = () => 1 + 0.56*(level - 1) + R.total/480;
+const hitScale = () => 1 + 0.22*(level - 1);
 function addMob(kind, x, z){
   const d = MOB[kind], m = {kind, x, z, hp:d.hp*hpScale(), t:Math.random()*9, flinch:0, stone:0, charm:0, shield: kind === 'brute',
     face: Math.random() < 0.5 ? 'Cyclops' : 'Minotaur', charge:0, shots:3, dive:null};
@@ -1155,9 +1155,9 @@ function addMob(kind, x, z){
   if (!R.seen[kind]){ R.seen[kind] = true; hint = {title:HINTS[kind][0], sub:HINTS[kind][1], t:3.6}; }
   return m;
 }
-function spawnGroup(){
+function spawnGroup(near){
   const t = R.total, alive = k => mobs.filter(m => m.kind === k).length;
-  const open = {grunt:true, swarm:t > 22, archer:t > 40 && alive('archer') < 2, brute:t > 62 && alive('brute') < 1 + Math.floor(level/2), flyer:t > 85 && alive('flyer') < 2};
+  const open = {grunt:true, swarm:t > 8, archer:t > 18 && alive('archer') < 2, brute:t > 28 && alive('brute') < 1 + Math.floor(level/2), flyer:t > 42 && alive('flyer') < 2};
   const weight = {grunt:5, swarm:2.2, archer:1.4, brute:1.3, flyer:1.1};
   let kind = Object.keys(open).find(k => open[k] && !R.seen[k]);       // meet each new foe as it unlocks
   if (!kind){
@@ -1165,12 +1165,12 @@ function spawnGroup(){
     let r = Math.random()*list.reduce((a,k) => a + weight[k], 0);
     kind = list.find(k => (r -= weight[k]) <= 0) || 'grunt';
   }
-  const x = rand(-0.62, 0.62), z = SPAWN_Z;
+  const x = rand(-0.62, 0.62), z = SPAWN_Z - (near || 0);
   if (kind === 'grunt'){
-    const n = Math.min(6, 2 + Math.floor(t/100) + (level > 1 ? 1 : 0));
+    const n = Math.min(8, 3 + Math.floor(t/60) + (level > 1 ? 1 : 0));
     for (let i = 0; i < n; i++) addMob('grunt', clamp(x + rand(-.22,.22), -.82, .82), z + i*1.7 + rand(0,1));
   } else if (kind === 'swarm'){
-    const n = Math.min(18, 9 + level*2 + Math.floor(t/120));
+    const n = Math.min(22, 10 + level*2 + Math.floor(t/80));
     for (let i = 0; i < n; i++) addMob('swarm', clamp(x + rand(-.3,.3), -.85, .85), z + rand(0,7));
   } else if (kind === 'brute') addMob('brute', x*0.8, z - 6);
   else if (kind === 'archer'){ addMob('archer', (Math.random() < 0.5 ? -1 : 1)*rand(0.25, 0.7), z - 6); }
@@ -1254,20 +1254,19 @@ function updateMobs(dt){
     }
     if (m.stone > 0){ m.stone -= dt; m.z -= R.ground*dt; m.engaged = false; }   // a statue is left on the road
     else if (m.kind === 'archer'){
-      if (m.z > 20 || m.shots <= 0){ m.z -= d.spd*slow*dt; }
-      else {
-        m.z += (20 - m.z)*Math.min(1, dt*3);
-        m.charge += dt*slow/Math.max(1.7, 2.5 - 0.15*level);
+      m.z -= Math.max(R.ground + 0.3, d.spd*slow)*dt;
+      if (m.z < 34 && m.z > 7 && m.shots > 0){
+        m.charge += dt*slow/Math.max(1.0, 1.4 - 0.08*level);
         if (m.charge >= 1){
           m.charge = -0.7; m.shots--;
           darts.push({x:px, from:m.x, z:m.z, z0:m.z, t:0, dur:0.85/ (0.5 + slow/2)});
           Sound.whoosh();
         }
-      }
+      } else if (m.z <= 7) m.charge = 0;
     } else if (m.kind === 'flyer'){
       if (!m.dive){
         m.z += (13 - m.z)*Math.min(1, dt*1.6); m.x += Math.sin(m.t*2.2)*0.4*dt;
-        if (m.t % 100 > 1 && (m.charge += dt*slow) > 1.5){ m.dive = {x:px, t:0, x0:m.x, z0:m.z}; Sound.screech(); }
+        if (m.t % 100 > 1 && (m.charge += dt*slow) > 1.0){ m.dive = {x:px, t:0, x0:m.x, z0:m.z}; Sound.screech(); }
       } else {
         const a = m.dive; a.t += dt*slow;
         const warn = 0.65, fall = 0.4;
@@ -1284,8 +1283,8 @@ function updateMobs(dt){
       melee(m, d, dt, slow);
       if (state === 'lost') return;
     } else {
-      m.z -= d.spd*slow*fast*dt;
-      if (m.z < 22) m.x += clamp(px - m.x, -1, 1)*(m.kind === 'swarm' ? 0.5 : m.kind === 'brute' ? 0.4 : 0.34)*slow*dt;
+      m.z -= Math.max(R.ground + 0.3, d.spd*slow*fast)*dt;
+      if (m.z < 28) m.x += clamp(px - m.x, -1, 1)*(m.kind === 'swarm' ? 0.5 : m.kind === 'brute' ? 0.5 : 0.45)*slow*dt;
       if (m.kind === 'swarm') m.x = clamp(m.x + Math.sin(m.t*7)*0.25*dt, -0.9, 0.9);
       if ((m.kind === 'grunt' || m.kind === 'brute') && m.z <= 1.3 && m.z > -0.5) engage(m);
     }
@@ -1305,7 +1304,7 @@ function updateMobs(dt){
     a.t += dt;
     if (a.t >= a.dur){
       a.dead = true;
-      if (Math.abs(px - a.x) < 0.22) damage(12*hitScale(), 'An arrow found its mark');
+      if (Math.abs(px - a.x) < 0.22) damage(8*hitScale(), 'An arrow found its mark');
       else Sound.crumble();
     }
   }
@@ -1350,7 +1349,7 @@ function updateOrbs(dt){
   const reach = magnet();
   for (const o of orbs){
     o.t += dt;
-    o.z -= runSpeed(level)*0.55*dt;
+    o.z -= Math.max(R.ground + 1, 9)*dt;
     if (o.z < 3 + lvl('siren')*1.5 && Math.abs(o.x - px) < reach*2) o.x += (px - o.x)*Math.min(1, dt*7);
     if (o.z <= 0.7 && Math.abs(o.x - px) < reach){ o.dead = true; gainEssence(o.v); if (clock - (R.chime || 0) > 0.07){ R.chime = clock; Sound.tick(); } }
     else if (o.z < -2) o.dead = true;
@@ -1371,6 +1370,7 @@ function shoot(dt){
     for (const m of mobs){
       if (m.dead || m.charm > 0 || m.z <= 0 || m.z > BOLT_RANGE || Math.abs(m.x - px) > (m.engaged ? 0.6 : AIM*(split ? 1.8 : 1))) continue;
       if (m.kind === 'flyer' && !m.dive) continue;
+      if (m.kind === 'archer' && m.z > 7) continue;                   // tap those
       const score = m.z + (m.shield ? 30 : 0);
       if (score < best){ best = score; target = m; }
     }
@@ -1652,31 +1652,34 @@ function planRegion(){
   const hard = level - 1;
   const mix = a => a.map(v => [Math.random(), v]).sort((p,q) => p[0] - q[0]).map(p => p[1]);
   const kinds = mix(['talos','birds','idols','boulder']);
-  const fight = n => ({type:'fight', dur: Math.max(12, n - hard*1.5)});
-  const plan = [fight(26), {type:'rocks'}, fight(22), {type:'bridge'}, fight(20), {type:'pack'}, fight(20), {type:'wall'},
-                fight(18), {type:'trial', kind:kinds[0]}, fight(16), {type:'horde'}, fight(18)];
-  if (hard >= 1) plan.splice(4, 0, {type:'trial', kind:kinds[1]});
-  if (hard >= 2) plan.splice(9, 0, {type:'trial', kind:kinds[2]}, fight(12), {type:'bridge'});
+  const fight = n => ({type:'fight', dur: Math.max(4.5, n - hard*0.8)});
+  const trial = i => ({type:'trial', kind:kinds[i % 4]});
+  const plan = [fight(6), trial(0), fight(8), {type:'bridge'}, fight(8), trial(1), fight(8), {type:'pack'}, fight(8), {type:'wall'},
+                fight(8), trial(2), fight(8), {type:'horde'}, fight(8), trial(3), fight(7), {type:'bridge'}, fight(7)];
+  if (hard >= 1) plan.push(trial(0), fight(6), {type:'wall'}, fight(6));
+  if (hard >= 2) plan.push(trial(1), trial(2), fight(6));                    // back to back
   plan.push({type:'boss'});
   return plan;
 }
 function beginPhase(p){
   const v = runSpeed(level), P = R.phase = {...p, t:0, item:null};
-  if (p.type === 'fight' || p.type === 'rocks') return;
+  if (p.type === 'fight'){ R.spawnT = 0; R.near = 12; return; }
   harpies = [];
-  for (const m of mobs){                                    // stragglers are blown off the road
-    const p = proj(m.x, m.z);
-    if (p.y > 0) emit(p.x, p.y - 20, 8, {spread:200, up:260, life:.6, size:4, colors:ELECTRIC, shape:'spark', floor:p.y});
+  P.hp = count;                                             // come through it untouched and the gods pay
+  if (mobs.length){                                         // one bolt sweeps the road clear as the challenge arrives
+    for (const m of mobs){ const q = screenOf(m); if (q.y > 0 && Math.random() < 0.4) smiteHits.push({x:q.x, y:q.y, t:0.15, seed:Math.floor(Math.random()*999)}); }
+    for (const m of mobs) killMob(m, true);
+    Sound.strike(0.6); shake = Math.max(shake, 12);
   }
   mobs = []; darts = [];
   const add = it => { lv.items.push(it); P.item = it; };
-  if (p.type === 'bridge') add({z: dist + v*2.6, lane:0, op:'bridge'});
+  if (p.type === 'bridge') add({z: dist + v*2.2, lane:0, op:'bridge'});
   if (p.type === 'wall'){
     const at = level < 2 ? [3.3, 2.45, 1.6] : [4.0, 3.2, 2.4, 1.6];
     add({z: dist + v*4.7, lane:0, op:'wall', volleys: at.map(t => ({at:t}))});
   }
   if (p.type === 'trial'){ const T = trialTime(p.kind, level*2 - 1)*(1 + 0.06*lvl('sandals')); add({z: dist + v*(T + 0.3), lane:0, op:'trial', kind:p.kind, T}); }
-  if (p.type === 'pack') add({z: dist + v*3, lane:0, op:'mini', v:0, dir: Math.random() < 0.5 ? -1 : 1});
+  if (p.type === 'pack') add({z: dist + v*2.4, lane:0, op:'mini', v:0, dir: Math.random() < 0.5 ? -1 : 1});
   if (p.type === 'horde') add({z: dist + 34, lane:0, op:'horde', v:count});
   if (p.type === 'boss'){
     lv.bossZ = dist + 52; mobs = [];
@@ -1685,41 +1688,46 @@ function beginPhase(p){
 }
 function addRock(){
   const x = clamp(Math.random() < 0.65 ? px : rand(-0.7, 0.7), -0.7, 0.7);
-  lv.items.push({z: dist + 25, lane: x > 0 ? 1 : 0, x, op:'rock', v:0});
+  lv.items.push({z: dist + 32, lane: x > 0 ? 1 : 0, x, op:'rock', v:0});
 }
 function director(dt){
   if (!R.plan){ R.plan = planRegion(); R.step = 0; R.calm = 0; R.phase = null; }
   if (!R.phase){ beginPhase(R.plan[R.step]); }
   const P = R.phase;
   P.t += dt;
-  const quiet = P.type !== 'fight' && P.type !== 'rocks';
   if (P.type === 'fight'){
-    if (P.t < P.dur){
-      if ((R.spawnT -= dt) <= 0 && mobs.length < 34){
-        spawnGroup();
-        R.spawnT = Math.max(0.9, 2.7 - R.total/170 - 0.22*(level - 1))*rand(0.85, 1.15);
+    if (P.t < P.dur - 0.8){
+      if ((R.spawnT -= dt) <= 0 && mobs.length < 40){
+        spawnGroup(R.near); R.near = 0;
+        R.spawnT = Math.max(0.7, 1.35 - R.total/400 - 0.06*(level - 1))*rand(0.85, 1.15);
       }
-      if (level > 1 || R.step > 1) if ((R.rockT -= dt) <= 0){ addRock(); R.rockT = rand(7, 13) - Math.min(4, level - 1); }
-    } else if (!mobs.length || P.t > P.dur + 7) nextPhase();
-  } else if (P.type === 'rocks'){
-    if (P.t >= (P.next || 0.2) && P.t < 6){ addRock(); P.next = P.t + Math.max(0.55, 0.95 - 0.1*level); if (Math.random() < 0.5) dropEssence(rand(-.7,.7), 22, 1); }
-    if (P.t > 8) nextPhase();
+      if (level > 1 || R.step > 1) if ((R.rockT -= dt) <= 0){ addRock(); R.rockT = rand(3.5, 6) - Math.min(2, level - 1); }
+    }
+    if (P.t >= P.dur) nextPhase();                          // no breathers
   } else if (P.type !== 'boss'){
-    const it = P.item, past = P.type === 'bridge' ? runSpeed(level)*GAP_TIME + 8 : 6;
+    const it = P.item, past = P.type === 'bridge' ? runSpeed(level)*GAP_TIME + 3 : 6;
     if (it.done && !flight && !tide && dist > it.z + (P.type === 'trial' || P.type === 'horde' || P.type === 'pack' ? -999 : past)){
       P.after = (P.after || 0) + dt;
-      if (P.after > 1.2) nextPhase();
+      if (P.after > 0.15) nextPhase();
     }
   }
   // rescues: the gods' favour, spent as SMITE
-  if (!quiet && (R.harpyT -= dt) <= 0){ spawnHarpy(); R.harpyT = rand(22, 30); }
+  R.harpyT -= dt;
+  if (P.type === 'fight' && P.dur - P.t > 3.5 && R.harpyT <= 0){ spawnHarpy(); R.harpyT = rand(14, 20); }
 }
-function nextPhase(){ R.step = Math.min(R.step + 1, R.plan.length - 1); R.phase = null; }
+function nextPhase(){
+  const P = R.phase;
+  if (P && P.hp !== undefined && P.type !== 'boss' && count >= P.hp && count < HPMAX){
+    count = Math.min(HPMAX, count + 6);
+    banner = {text: banner && banner.t > 0 ? banner.text : 'UNSCATHED', sub:'unscathed  +6 health', t:1.3};
+  }
+  R.step = Math.min(R.step + 1, R.plan.length - 1); R.phase = null;
+}
 function continueRun(){                          // past the boss, on into the next land
   const made = evolve();
   level++; R.bosses++;
   B = null; state = 'run'; shots = []; mobs = []; darts = []; fx = []; orbs = []; harpies = [];
-  lv.items = []; lv.bossZ = Infinity; R.plan = null; R.phase = null; R.spawnT = 2.5; R.t = 0;
+  lv.items = []; lv.bossZ = Infinity; R.plan = null; R.phase = null; R.spawnT = 0.3; R.t = 0;
   parts = []; bodies = []; celebrated = false;
   heal(30);
   R.owed.unshift({gold:true});
@@ -2676,7 +2684,7 @@ function startFight(){
   B = {mode:'intro', t:0, age:0, x:0, z:Math.max(8, lv.bossZ + 2 - dist), y:0, lane:0, haz:[], last:'', turn:0, rage:false,
        msg:bossName().toUpperCase() + '!', msgT:1.4, base:55 + 5*(level - 1), sp:null, stone:null, flinch:0, stagger:0, spots:[], catch:null};
 }
-const pace = () => Math.max(0.72, 1 - level*0.025) * (B.rage ? 0.82 : 1);   // smaller = faster
+const pace = () => 0.86*Math.max(0.72, 1 - level*0.025) * (B.rage ? 0.82 : 1);   // smaller = faster
 function say(text, t){ B.msg = text; B.msgT = t || 0.9; }
 function setMode(m){ B.mode = m; B.t = 0; if (m !== 'special'){ B.sp = null; B.stone = null; } }
 function hurt(frac, lane){
@@ -2712,7 +2720,7 @@ function nextAttack(){
   } else { setMode('crouch'); say('LEAP! DODGE!', 1.0); }
 }
 function updateFight(dt){
-  dist += 7*dt;                                  // still running; the boss backs away
+  dist += 10*dt;                                 // still running; the boss backs away
   B.t += dt; B.age += dt; B.msgT -= dt; B.flinch = Math.max(0, B.flinch - dt);
   const homeZ = 17 + Math.sin(B.age*1.3)*2.5, homeX = Math.sin(B.age*0.9)*0.4;
   const ease = Math.min(1, dt*3);
