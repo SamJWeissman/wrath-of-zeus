@@ -257,10 +257,11 @@ function rng(seed){
 const HPMAX = 100;
 const runSpeed = L => 16 + Math.min(L, 10)*0.5;
 // which world challenges a level gets: one new one each level from 2 to 5, then a random mix
-const TRIAL_TIME = {talos:4.6, birds:4.6, idols:4.2, boulder:4.0};
-const trialTime = (kind, level) => TRIAL_TIME[kind]*Math.max(0.76, 1 - 0.03*Math.max(0, level - 5));
+const TRIAL_TIME = {talos:7.4, birds:4.6, idols:4.2, boulder:4.0};
+const trialTime = (kind, level) => kind === 'talos' ? TRIAL_TIME.talos*(level >= 11 ? 1.15 : 1)           // level here is tier*2-1
+  : TRIAL_TIME[kind]*Math.max(0.76, 1 - 0.03*Math.max(0, level - 5));
 const GAP_TIME = 1.1;                                                 // how long the gap takes to cross
-const bossHealth = level => Math.round(3200*(1 + 0.75*(level - 1)));
+const bossHealth = level => Math.round(2700*(1 + 0.7*(level - 1)));
 
 /* ---------- state ---------- */
 let level = 1, lv, dist, count, px, tx, state, pops, clock = 0, foe;
@@ -652,6 +653,7 @@ let cine = null, stamp = null, freeze = 0, pending = null;
 let flight = null, fate = null, bursts = [], trialFx = null;     // soaring over a gap; how Zeus met his end; lightning blasts underfoot                    // big hit-or-miss verdict, and a split-second time stop
 function addFaith(n){ faith = Math.min(FAITH_MAX, faith + n); }
 function spawnHarpy(){
+  teach('rescue');
   const dir = Math.random() < 0.5 ? 1 : -1;
   harpies.push({dir, x: dir > 0 ? -40 : W + 40, y: H*rand(0.16,0.27), v: (W + 80)/rand(3.4,3.9), t:0});
   Sound.screech();
@@ -1000,7 +1002,7 @@ const cdMul = () => 1 - [0,0.10,0.18,0.26,0.33,0.40][lvl('kronos')];
 const slowMul = () => 1 - [0,0.15,0.22,0.30,0.38,0.45][lvl('vine')];
 const magnet = () => 0.28 + 0.1*lvl('siren');
 const aegisCd = () => [0,22,18,15,12,9][lvl('aegis')] * (lvl('mirror') ? 0.5 : 1);
-const essenceNeed = n => Math.round(12 + n*6 + n*n*0.35);
+const essenceNeed = n => Math.round(10 + n*5 + n*n*0.3);
 
 function freshRun(){
   return {t:0, total:0, kills:0, bosses:0, essence:0, picks:0, owed:[], boons:{}, cd:{}, aegisT:0, fleeceUsed:false,
@@ -1152,8 +1154,8 @@ const HINTS = {
   brute:  ['SHIELDED BRUTE!', 'Flick across it to break its shield'],
   flyer:  ['HARPY ATTACK!', 'Tap it, or move off the red mark']
 };
-const hpScale = () => 1 + 0.56*(level - 1) + R.total/480;
-const hitScale = () => 1 + 0.22*(level - 1);
+const hpScale = () => 1 + 0.4*(level - 1) + R.total/480;
+const hitScale = () => 1 + 0.15*(level - 1);
 function addMob(kind, x, z){
   const d = MOB[kind], m = {kind, x, z, hp:d.hp*hpScale(), t:Math.random()*9, flinch:0, stone:0, charm:0, shield: kind === 'brute',
     face: Math.random() < 0.5 ? 'Cyclops' : 'Minotaur', charge:0, shots:3, dive:null};
@@ -1164,7 +1166,7 @@ function addMob(kind, x, z){
 }
 function spawnGroup(near){
   const t = R.total, alive = k => mobs.filter(m => m.kind === k).length;
-  const open = {grunt:true, swarm:t > 8, archer:t > 18 && alive('archer') < 2, brute:t > 28 && alive('brute') < 1 + Math.floor(level/2), flyer:t > 42 && alive('flyer') < 2};
+  const open = {grunt:true, swarm:t > 8, archer:level >= 2 && alive('archer') < 2, brute:level >= 4 && alive('brute') < 1 + Math.floor(level/2), flyer:level >= 5 && alive('flyer') < 2};
   const weight = {grunt:5, swarm:2.2, archer:1.4, brute:1.3, flyer:1.1};
   let kind = Object.keys(open).find(k => open[k] && !R.seen[k]);       // meet each new foe as it unlocks
   if (!kind){
@@ -1639,7 +1641,7 @@ function tutButton(){
 }
 /* ---------- first-time cards ---------- */
 const LESSONS = {
-  talos:   ['TALOS',            'Hold him. Let go in the green ring.', 'hold'],
+  talos:   ['TALOS',            'Hold, let go in the green. Three hits.', 'hold'],
   birds:   ['MAN-EATING BIRDS', 'Draw fast circles.',                  'circle'],
   idols:   ['CURSED IDOLS',     'Trace the bolt without lifting.',            'path'],
   boulder: ["TITAN'S BOULDER",  'Tap it as fast as you can.',          'mash'],
@@ -1649,6 +1651,7 @@ const LESSONS = {
   horde:   ['THE HORDE',        'Tap lanes as runes land. Hold long ones.', 'lanes'],
   brute:   ['SHIELDED BRUTE',   'Swipe across its shield.',            'across'],
   archer:  ['SKELETON ARCHER',  'Tap it to zap it.',                   'tap'],
+  rescue:  ['PRAYERS',          'Tap the harpy to save the worshipper.', 'tap'],
   flyer:   ['HARPY',            'Tap it, or leave the red mark.',      'tap'],
   throw:   ['INCOMING',         'Dodge. Tap the big one on green.',    'tap'],
   weak:    ['WEAK SPOTS',       'Tap every one.',                      'mash'],
@@ -1662,9 +1665,14 @@ const LESSONS = {
   'sp-Hades':   ['LOST SOULS',  'Swipe through them.',                 'across'],
   'sp-Kronos':  ['TIME STOP',   'Dodge each blade as it wakes.',       'dodge']
 };
-function teach(key){ if (tutorials && LESSONS[key] && !learned.has(key) && !lessons.includes(key)) lessons.push(key); }
+// a challenge that is about to hit always gets its card (gap 0); the rest wait for a quiet spell after the last one
+function teach(key, gap = 25){
+  if (!tutorials || !LESSONS[key] || learned.has(key) || lessons.includes(key)) return;
+  if (R.cardAt !== undefined && R.total - R.cardAt < gap) return;
+  lessons.push(key);
+}
 function openLesson(){
-  overlay = {type:'lesson', key:lessons.shift(), at:performance.now()};
+  overlay = {type:'lesson', key:lessons.shift(), at:performance.now()}; R.cardAt = R.total;
   dragId = null; dragX = null; hint = null; flick = []; shake = 0; pending = null;
 }
 function closeLesson(){
@@ -1795,16 +1803,23 @@ function overlayUp(e){
 document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
 
 /* ---------- the director: waves, set pieces, bosses ---------- */
+// each tier brings one or two new challenges, and only the ones already met are used
+const UNLOCK = ['talos','bridge','wall','pack','birds','horde','idols','boulder'];
+const unlockedAt = L => L < 1 ? 0 : Math.min(UNLOCK.length, 2*L);
 function planRegion(){
-  const hard = level - 1;
+  const hard = level - 1, have = UNLOCK.slice(0, unlockedAt(level)), fresh = UNLOCK.slice(unlockedAt(level - 1), unlockedAt(level));
+  const n = level === 1 ? 3 : Math.min(10, level + 3);
   const mix = a => a.map(v => [Math.random(), v]).sort((p,q) => p[0] - q[0]).map(p => p[1]);
-  const kinds = mix(['talos','birds','idols','boulder']);
-  const fight = n => ({type:'fight', dur: Math.max(4.5, n - hard*0.8)});
-  const trial = i => ({type:'trial', kind:kinds[i % 4]});
-  const plan = [fight(6), trial(0), fight(8), {type:'bridge'}, fight(8), trial(1), fight(8), {type:'pack'}, fight(8), {type:'wall'},
-                fight(8), trial(2), fight(8), {type:'horde'}, fight(8), trial(3), fight(7), {type:'bridge'}, fight(7)];
-  if (hard >= 1) plan.push(trial(0), fight(6), {type:'wall'}, fight(6));
-  if (hard >= 2) plan.push(trial(1), trial(2), fight(6));                    // back to back
+  let list = [...fresh];
+  while (list.length < n){ const k = mix(have)[0]; if (k !== list[list.length - 1]) list.push(k); }
+  if (level > 1) for (let tries = 0; tries < 30; tries++){            // no kind twice in a row
+    list = mix(list); if (list.every((k, i) => !i || k !== list[i - 1])) break;
+  }
+  const fight = d => ({type:'fight', dur: Math.max(4.5, d - hard*0.8)});
+  const plan = [fight(6)];
+  list.forEach((k, i) => {
+    plan.push(['talos','birds','idols','boulder'].includes(k) ? {type:'trial', kind:k} : {type:k}, fight(i === list.length - 1 ? 7 : 8));
+  });
   plan.push({type:'boss'});
   return plan;
 }
@@ -1813,7 +1828,7 @@ function beginPhase(p){
   if (p.type === 'fight'){ R.spawnT = 0; R.near = 12; return; }
   harpies = [];
   P.hp = count;                                             // come through it untouched and the gods pay
-  teach(p.type === 'trial' ? p.kind : p.type);              // first time: stop and show how
+  teach(p.type === 'trial' ? p.kind : p.type, 0);              // first time: stop and show how
   if (mobs.length){                                         // one bolt sweeps the road clear as the challenge arrives
     for (const m of mobs){ const q = screenOf(m); if (q.y > 0 && Math.random() < 0.4) smiteHits.push({x:q.x, y:q.y, t:0.15, seed:Math.floor(Math.random()*999)}); }
     for (const m of mobs) killMob(m, true);
@@ -1861,7 +1876,7 @@ function director(dt){
   }
   // rescues: the gods' favour, spent as SMITE
   R.harpyT -= dt;
-  if (P.type === 'fight' && P.dur - P.t > 3.5 && R.harpyT <= 0){ spawnHarpy(); R.harpyT = rand(14, 20); }
+  if (level >= 3 && P.type === 'fight' && P.dur - P.t > 3.5 && R.harpyT <= 0){ spawnHarpy(); R.harpyT = rand(14, 20); }
 }
 function nextPhase(){
   const P = R.phase;
@@ -2479,7 +2494,7 @@ function drawPieceCue(){
 
 /* ---------- world challenges: other tests of Zeus's power that join in later levels ---------- */
 const TRIALS = {
-  talos:  {title:'TALOS, THE BRONZE GIANT', how:'HOLD on him, let go in the GREEN', news:'NEW: Talos, hold then release', loss:0.4, win:'TALOS FALLS!', lose:'STOMPED!'},
+  talos:  {title:'TALOS, THE BRONZE GIANT', how:'HOLD on him, let go in the GREEN, again and again', news:'NEW: Talos, hold then release x3', loss:0.4, win:'TALOS FALLS!', lose:'STOMPED!'},
   birds:  {title:'MAN-EATING BIRDS!', how:'Draw CIRCLES to raise a whirlwind', news:'NEW: Birds, draw circles', loss:0.35, win:'BLOWN AWAY!', lose:'SHREDDED!'},
   idols:  {title:'CURSED IDOLS!', how:'Trace the bolt without lifting', news:'NEW: Idols, one unbroken stroke', loss:0.35, win:'IDOLS DESTROYED!', lose:'THEY SUMMONED!'},
   boulder:{title:"TITAN'S BOULDER!", how:'TAP IT FAST to shatter it', news:'NEW: Boulder, tap like mad', loss:0.45, win:'SHATTERED!', lose:'CRUSHED!'}
@@ -2490,7 +2505,7 @@ const trial = () => state === 'run' ? lv.items.find(it => it.op === 'trial' && !
 const closeness = it => clamp(1 - pieceEta(it)/it.T, 0, 1);
 function trialStart(it){
   const s = it.s = {touched:false, charge:0, id:null, turn:0, banked:0, trace:new Map(), lit:[], taps:0, cracks:[], hitT:-9};
-  if (it.kind === 'talos') s.zone = Math.max(0.14, 0.24 - 0.012*(level - 2));
+  if (it.kind === 'talos'){ s.zone = Math.max(0.14, 0.24 - 0.012*(level - 2)); s.need = level < 6 ? 3 : 4; s.hits = 0; }
   if (it.kind === 'birds') s.need = level < 7 ? 3 : 4;
   if (it.kind === 'boulder') s.need = clamp(6 + Math.floor((level - 5)*0.8), 6, 13);
   if (it.kind === 'idols'){
@@ -2509,7 +2524,7 @@ function trialBox(it){
   return {x:W/2, y:H*(0.43 + 0.1*k), r:m*(0.16 + 0.15*k)};
 }
 const loops = s => (s.banked + Math.abs(s.turn))/(Math.PI*2);
-const progress = it => it.kind === 'talos' ? it.s.charge : it.kind === 'birds' ? loops(it.s)/it.s.need :
+const progress = it => it.kind === 'talos' ? it.s.hits/it.s.need : it.kind === 'birds' ? loops(it.s)/it.s.need :
                        it.kind === 'idols' ? it.s.lit.length/it.s.idols.length : it.s.taps/it.s.need;
 function winTrial(it){
   if (it.done) return;
@@ -2645,8 +2660,15 @@ function trialMove(id, x, y){
 function releaseTalos(it){
   const s = it.s, c = s.charge;
   s.id = null; s.charge = 0;
-  if (c >= ZONE_TOP - s.zone && c <= ZONE_TOP){ winTrial(it); return; }
   const q = trialBox(it);
+  if (c >= ZONE_TOP - s.zone && c <= ZONE_TOP){
+    if (++s.hits >= s.need){ winTrial(it); return; }
+    const cy = q.y - q.u*1.35;                                // a hit: he staggers, hold again
+    zapTo(q.x, cy); smiteHits.push({x:q.x, y:cy, t:0, seed:11*s.hits}); sparks(q.x, cy, 22);
+    emit(q.x, cy, 28, {area:q.u*0.5, spread:300, up:360, life:.9, size:9, colors:['#d99a45','#ffd98a','#fff'], floor:H*0.74});
+    shake = Math.max(shake, 20); flashT = 0.07; Sound.strike(0.55); Sound.boom(); s.hitT = clock;
+    return;
+  }
   sparks(q.x, q.y - q.u*1.4, 8); Sound.zap();
   verdict(false, c < ZONE_TOP - s.zone ? 'NOT ENOUGH' : 'TOO LONG', 'hold again!', W/2, H*0.68);
 }
@@ -2824,6 +2846,10 @@ function drawTrialFront(){
     ring(b.x, b.y, (lo + ZONE_TOP)/2*b.r, hit ? '#6dff6a' : 'rgba(90,255,110,.5)', s.zone*b.r + (hit ? 8 : 0));
     ring(b.x, b.y, ZONE_TOP*b.r + (hit ? 4 : 0), 'rgba(10,40,20,.8)', 2); ring(b.x, b.y, lo*b.r - (hit ? 4 : 0), 'rgba(10,40,20,.8)', 2);
     if (s.id !== null) ring(b.x, b.y, Math.max(12, s.charge*b.r), s.charge > ZONE_TOP ? '#ff4a3a' : '#fff', 7);
+    for (let i = 0; i < s.need; i++){                          // one pip per blow still needed
+      const px2 = W/2 + (i - (s.need - 1)/2)*30, py = gy + 8;
+      circle(px2, py, 11, 'rgba(10,15,40,.85)'); circle(px2, py, 8, i < s.hits ? '#ffe14a' : 'rgba(255,255,255,.2)');
+    }
   } else {
     g.fillStyle = 'rgba(10,15,40,.85)'; g.fillRect(gx - 3, gy - 3, gw + 6, 22);
     g.fillStyle = '#6fd0ff'; g.fillRect(gx, gy, gw*p, 16);
@@ -2873,7 +2899,7 @@ function nextAttack(){
   B.turn++; B.last = pick; B.lane = myLane();                  // aimed at where Zeus is now
   if (pick === 'special'){ startSpecial(); return; }
   Sound.warn();
-  if (pick === 'throw'){ teach('throw'); setMode('windup'); B.shots = B.rage ? 3 : 2; say('INCOMING!', 0.7); }
+  if (pick === 'throw'){ if (level > 1) teach('throw'); setMode('windup'); B.shots = B.rage ? 3 : 2; say('INCOMING!', 0.7); }
   else if (pick === 'drop'){
     setMode('drop'); say('LOOK UP!', 0.9);
     const n = B.rage ? 5 : 3;
@@ -3058,7 +3084,7 @@ function drawVerdict(){
   g.restore();
 }
 function startStagger(){
-  setMode('staggered'); B.haz = []; B.stagger = 100; teach('catch');
+  setMode('staggered'); B.haz = []; B.stagger = 100; teach('catch', 12);
   B.catch = {u:0, dir:1, result:null};
   say('STAGGERED!', 1.0); shake = 18; Sound.roar(); Sound.charge(2);
 }
@@ -3180,7 +3206,7 @@ function flame(x, y, len, wid, seed){
 }
 function specialName(){ return SPECIALS[bossName()].name; }
 function startSpecial(){
-  setMode('special'); teach('sp-' + bossName());
+  setMode('special'); teach('sp-' + bossName(), 12);
   const def = SPECIALS[bossName()];
   B.sp = def.make(); B.sp.t = 0; B.sp.name = def.name; B.sp.hint = def.hint;
   say(def.name, 1.3); Sound.warn(); Sound.roar();
@@ -3496,7 +3522,7 @@ const SPECIALS = {
 
 function petrify(){
   B.stone = {taps:6, need:6, k:0, x:px};
-  teach('stone'); say('PETRIFIED!', 1.0); Sound.crumble(); shake = 16;
+  teach('stone', 0); say('PETRIFIED!', 1.0); Sound.crumble(); shake = 16;
   bite(0.12, myLane());
 }
 function breakStone(){
