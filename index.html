@@ -2657,15 +2657,15 @@ function trialDown(id, x, y){                    // true when the touch belongs 
   }
   if (it.kind === 'idols'){ s.trace.set(id, {x, y}); touchIdols(it, {x, y}, {x, y}); }
   else s.trace.set(id, {x, y, head:null});
-  return false;                                              // dragging still steers
+  return true;                                               // drawing the bolt or circles must not push Zeus around
 }
 function trialMove(id, x, y){
   const it = trial();
   if (!it || !it.s) return false;
   const s = it.s;
   if (it.kind === 'talos') return s.id === id;
-  if (it.kind === 'idols'){ const a = s.trace.get(id) || {x, y}; s.trace.set(id, {x, y}); touchIdols(it, a, {x, y}); }
-  else if (it.kind === 'birds') stir(it, id, x, y);
+  if (it.kind === 'idols'){ const a = s.trace.get(id) || {x, y}; s.trace.set(id, {x, y}); touchIdols(it, a, {x, y}); return true; }
+  if (it.kind === 'birds'){ stir(it, id, x, y); return true; }
   return false;
 }
 function releaseTalos(it){
